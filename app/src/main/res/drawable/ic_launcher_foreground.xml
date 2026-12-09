@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phone on the left, tablet on the right, connected by a signal arc. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- phone -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M33,36h12a3,3 0,0 1,3 3v30a3,3 0,0 1,-3 3h-12a3,3 0,0 1,-3 -3v-30a3,3 0,0 1,3 -3z" />
+    <path android:fillColor="#FF3B3FB5"
+        android:pathData="M33,40h12v26h-12z" />
+    <!-- tablet -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M56,42h20a3,3 0,0 1,3 3v22a3,3 0,0 1,-3 3h-20a3,3 0,0 1,-3 -3v-22a3,3 0,0 1,3 -3z" />
+    <path android:fillColor="#FF0F8F82"
+        android:pathData="M57,45h18v22h-18z" />
+    <!-- link dots -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M50,54m-1.6,0a1.6,1.6 0,1 1,3.2 0a1.6,1.6 0,1 1,-3.2 0" />
+</vector>

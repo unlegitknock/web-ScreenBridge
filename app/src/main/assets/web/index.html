@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ScreenBridge">
+<meta name="theme-color" content="#0b0d1a">
+<meta name="format-detection" content="telephone=no">
+<title>ScreenBridge</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app" class="nav-bottom">
+  <header id="bar">
+    <div class="brand"><span class="logo"></span><span id="deviceName">ScreenBridge</span></div>
+    <button id="statusPill" class="pill" type="button" aria-label="Connection status"><span class="dot"></span><span id="statusText">Connecting…</span></button>
+    <div class="actions">
+      <button class="icon-btn" id="kbdBtn" type="button" aria-label="Keyboard" title="Keyboard">
+        <svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"/></svg>
+      </button>
+      <button class="icon-btn" id="fsBtn" type="button" aria-label="Full screen" title="Full screen">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+      <button class="icon-btn" id="menuBtn" type="button" aria-label="More" title="More">
+        <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <video id="video" playsinline autoplay muted disablepictureinpicture></video>
+    <img id="jpeg" alt="" draggable="false">
+    <div id="touch" aria-label="Phone screen"></div>
+    <div id="stats" hidden></div>
+    <div id="banner" hidden></div>
+    <div id="overlay">
+      <div class="card">
+        <div class="spinner" id="spinner"></div>
+        <h1 id="ovTitle">Connecting to your phone…</h1>
+        <p id="ovText">Make sure this iPad is connected to the phone's hotspot.</p>
+        <button class="primary" id="ovBtn" type="button" hidden>Reconnect</button>
+        <form id="codeForm" hidden autocomplete="off">
+          <input id="codeInput" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" aria-label="Access code">
+          <button class="primary" type="submit">Connect</button>
+        </form>
+      </div>
+    </div>
+  </main>
+
+  <nav id="navbar">
+    <button class="nav-btn" data-nav="back" type="button" aria-label="Back">
+      <svg viewBox="0 0 24 24"><path d="M15.5 5.5 8.5 12l7 6.5"/></svg>
+    </button>
+    <button class="nav-btn" data-nav="home" type="button" aria-label="Home">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg>
+    </button>
+    <button class="nav-btn" data-nav="recents" type="button" aria-label="Recent apps">
+      <svg viewBox="0 0 24 24"><path d="M7 6v12M12 6v12M17 6v12"/></svg>
+    </button>
+  </nav>
+
+  <div id="menu" hidden>
+    <div class="menu-section">
+      <div class="menu-title">Video</div>
+      <div class="seg" data-setting="video">
+        <button type="button" data-value="auto">Auto</button>
+        <button type="button" data-value="webrtc">Smooth</button>
+        <button type="button" data-value="jpeg">Compatible</button>
+      </div>
+    </div>
+    <div class="menu-section">
+      <div class="menu-title">Touch</div>
+      <div class="seg" data-setting="touch">
+        <button type="button" data-value="live">Live</button>
+        <button type="button" data-value="compat">Compatible</button>
+      </div>
+    </div>
+    <div class="menu-section">
+      <div class="menu-title">Phone</div>
+      <div class="grid">
+        <button type="button" data-nav="notifications">Notifications</button>
+        <button type="button" data-nav="quick">Quick settings</button>
+        <button type="button" data-nav="voldown">Volume −</button>
+        <button type="button" data-nav="volup">Volume +</button>
+        <button type="button" data-nav="screenshot">Screenshot</button>
+        <button type="button" data-nav="power">Power menu</button>
+      </div>
+    </div>
+    <div class="menu-section row">
+      <button type="button" id="statsBtn">Show stats</button>
+      <button type="button" id="reconnectBtn">Reconnect</button>
+    </div>
+  </div>
+
+  <div id="toast" hidden></div>
+  <textarea id="kbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on phone"></textarea>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

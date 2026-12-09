@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ScreenBridge</string>
+    <string name="a11y_label">ScreenBridge remote control</string>
+    <string name="a11y_description">Lets your iPad (or any browser connected through ScreenBridge) tap, swipe and type on this phone while you are streaming. ScreenBridge only performs the touches and key presses you send from the connected browser. It does not read, store or send what is on your screen through this service, and it does nothing when streaming is stopped.</string>
+</resources>
