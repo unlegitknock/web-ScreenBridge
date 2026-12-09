@@ -33,7 +33,7 @@ import com.screenbridge.app.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
 
-    private var askedForNotifications = false
+    private var askedForPermissions = false
 
     /** System "Start recording or casting?" dialog. */
     private val projectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -51,8 +51,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val notificationLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        // Streaming works with or without the notification; continue either way.
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // Streaming works without either permission (no notification / no sound); continue either way.
         askForScreenCapture()
     }
 
@@ -99,11 +99,18 @@ class MainActivity : ComponentActivity() {
 
     private fun startStreaming() {
         if (AppState.stream.value.status != ServerStatus.STOPPED) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedForNotifications &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            askedForNotifications = true
-            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) add(Manifest.permission.POST_NOTIFICATIONS)
+            // Android calls this "record audio", but it is only used to capture apps' sound.
+            if (Prefs.shareAudio &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+            ) add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (missing.isNotEmpty() && !askedForPermissions) {
+            askedForPermissions = true
+            permissionLauncher.launch(missing.toTypedArray())
             return
         }
         askForScreenCapture()

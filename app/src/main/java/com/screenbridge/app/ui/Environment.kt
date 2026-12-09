@@ -25,6 +25,7 @@ data class EnvState(
     val notificationsAllowed: Boolean = true,
     val batteryUnrestricted: Boolean = false,
     val canWriteSettings: Boolean = false,
+    val audioAllowed: Boolean = false,
 )
 
 fun readEnv(ctx: Context): EnvState {
@@ -38,6 +39,7 @@ fun readEnv(ctx: Context): EnvState {
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
         batteryUnrestricted = SystemActions.isIgnoringBatteryOptimizations(ctx),
         canWriteSettings = OrientationLock.canWrite(ctx),
+        audioAllowed = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
     )
 }
 

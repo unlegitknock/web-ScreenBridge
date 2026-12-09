@@ -63,6 +63,11 @@ object Prefs {
         sp.edit { putString(KEY_CODE, code) }
     }
 
+    /** Let viewers play the phone's audio (apps' sound, not the microphone). */
+    var shareAudio: Boolean
+        get() = sp.getBoolean("share_audio", true)
+        set(v) = sp.edit { putBoolean("share_audio", v) }
+
     /** Keep the phone screen on while streaming (needs remote control enabled). */
     var keepAwake: Boolean
         get() = sp.getBoolean("keep_awake", true)

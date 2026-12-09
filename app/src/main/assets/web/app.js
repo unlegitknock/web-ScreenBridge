@@ -43,6 +43,13 @@
       ],
     },
     {
+      title: 'Sound',
+      footer: 'Plays the sound apps make on the phone. Turn up the iPad volume; the phone keeps playing sound too.',
+      items: [
+        { key: 'audio', type: 'toggle', label: 'Play phone audio', lock: 'audio', def: true },
+      ],
+    },
+    {
       title: 'Touch',
       items: [
         { key: 'touch', type: 'seg', label: 'Touch mode', hint: 'Compatible sends each gesture when you lift your finger', def: 'live',
@@ -60,6 +67,11 @@
 
   function lockText(item) {
     if (!limits || !item.lock) return null;
+    if (item.lock === 'audio') {
+      if (state.audioStatus === 'off') return 'Turned off in the phone app';
+      if (state.audioStatus === 'permission') return 'Allow audio capture in the phone app';
+      return null;
+    }
     if (item.lock === 'orient') {
       if (limits.orient === 'portrait') return 'Set to portrait on phone';
       if (limits.orient === 'landscape') return 'Set to landscape on phone';
@@ -92,7 +104,16 @@
           row.querySelector('.row-title').textContent = item.label;
           if (item.hint) { const sm = document.createElement('small'); sm.textContent = item.hint; row.querySelector('.row-title').appendChild(sm); }
           const input = row.querySelector('input');
-          input.checked = !!S[item.key];
+          if (locked) {
+            row.classList.add('locked');
+            const note = document.createElement('small');
+            note.className = 'lock-note';
+            note.innerHTML = LOCK_SVG;
+            note.appendChild(document.createTextNode(locked));
+            row.querySelector('.row-title').appendChild(note);
+            input.disabled = true;
+          }
+          input.checked = !!S[item.key] && !locked;
           input.setAttribute('aria-label', item.label);
           input.addEventListener('change', () => setSetting(item.key, input.checked));
         } else {
@@ -148,6 +169,7 @@
     if (key === 'video' && state.connected) startVideo(value === 'jpeg' ? 'jpeg' : 'webrtc');
     if (key === 'nav') layout();
     if (key === 'stats') statsBox.hidden = !value;
+    if (key === 'audio') { if (value) audioUnlock(); send({ t: 'audio', on: !!value }); updateAudioButton(); }
   }
 
   // ================================================================== state
@@ -158,7 +180,7 @@
   const state = {
     ws: null, pc: null, mode: 'none', inPlayer: false, connected: false, gotFrame: false, bye: false,
     retryTimer: null, retryDelay: 1000, rtcTimer: null, lastJpegUrl: null, jpegFrames: 0,
-    inputAvailable: true, screenW: 0, screenH: 0, codeRequired: true, quality: null,
+    inputAvailable: true, screenW: 0, screenH: 0, codeRequired: true, quality: null, audioStatus: 'ok',
   };
 
   // ================================================================== home screen
@@ -217,6 +239,7 @@
     store.set('code', accessCode);
     try { history.replaceState(null, '', location.pathname + (accessCode ? '?k=' + accessCode : '')); } catch (_) {}
     if (S.fsOnConnect) enterFullscreen();
+    if (S.audio) audioUnlock();   // iOS only starts audio from a tap
     openPlayer();
   });
 
@@ -307,6 +330,53 @@
   $('dkCollapse').addEventListener('click', () => { clearTimeout(dockTimer); dock.classList.remove('open'); });
   $('dockBar').addEventListener('pointerdown', () => openDock(true));
 
+  // ================================================================== audio
+  // 20 ms chunks of 48 kHz stereo PCM, scheduled back-to-back with a ~60 ms cushion.
+  const audio = { ctx: null, next: 0, chunks: 0 };
+  function audioUnlock() {
+    try {
+      if (!audio.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        try { audio.ctx = new AC({ latencyHint: 'interactive', sampleRate: 48000 }); } catch (_) { audio.ctx = new AC(); }
+        // iOS 16.4+: play even when the ring/silent switch is on silent.
+        try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
+      }
+      if (audio.ctx.state !== 'running') audio.ctx.resume().catch(() => {});
+    } catch (_) {}
+  }
+  function onAudio(buf) {
+    if (!S.audio || !audio.ctx || audio.ctx.state !== 'running') return;
+    const pcm = new Int16Array(buf, 4);
+    const frames = pcm.length >> 1;
+    if (!frames) return;
+    const ab = audio.ctx.createBuffer(2, frames, 48000);
+    const l = ab.getChannelData(0), r = ab.getChannelData(1);
+    for (let i = 0, j = 0; i < frames; i++, j += 2) { l[i] = pcm[j] / 32768; r[i] = pcm[j + 1] / 32768; }
+    const src = audio.ctx.createBufferSource();
+    src.buffer = ab;
+    src.connect(audio.ctx.destination);
+    const now = audio.ctx.currentTime;
+    // Too far behind (gap/silence) or drifting too far ahead: restart with a small cushion.
+    if (audio.next < now + 0.01 || audio.next > now + 0.25) audio.next = now + 0.06;
+    src.start(audio.next);
+    audio.next += ab.duration;
+    audio.chunks++;
+  }
+  function updateAudioButton() {
+    const b = $('dkAudio');
+    const on = S.audio && state.audioStatus === 'ok';
+    b.classList.toggle('muted', !on);
+    b.setAttribute('aria-pressed', String(on));
+    b.title = on ? 'Mute phone audio' : 'Play phone audio';
+  }
+  $('dkAudio').addEventListener('click', () => {
+    if (state.audioStatus === 'off') { toast('Audio sharing is turned off in the phone app'); return; }
+    if (state.audioStatus === 'permission') { toast('Allow audio capture for ScreenBridge on the phone'); return; }
+    setSetting('audio', !S.audio);
+    toast(S.audio ? 'Phone audio on' : 'Phone audio off');
+  });
+
   // ================================================================== connection
   function send(obj) {
     const ws = state.ws;
@@ -329,7 +399,10 @@
 
     ws.onopen = () => { state.connected = true; state.retryDelay = 1000; };
     ws.onmessage = (ev) => {
-      if (typeof ev.data !== 'string') { onJpeg(ev.data); return; }
+      if (typeof ev.data !== 'string') {
+        if (new Uint8Array(ev.data, 0, 1)[0] === 1) onAudio(ev.data); else onJpeg(ev.data);
+        return;
+      }
       let msg; try { msg = JSON.parse(ev.data); } catch (_) { return; }
       onMessage(msg);
     };
@@ -386,6 +459,10 @@
         state.quality = msg.quality || null;
         layout();
         updateBanner();
+        state.audioStatus = msg.audio || 'off';
+        renderAllSettings();
+        updateAudioButton();
+        if (S.audio && state.audioStatus === 'ok') send({ t: 'audio', on: true });
         sendQuality();
         if (!limits || limits.orient === 'ipad') sendOrient(S.orient);
         startVideo(S.video === 'jpeg' ? 'jpeg' : 'webrtc');
@@ -400,6 +477,12 @@
         if (msg.state === 'failed' && state.mode === 'webrtc') fallbackToJpeg('Smooth video could not connect');
         break;
       case 'quality': state.quality = msg.quality; break;
+      case 'audio':
+        state.audioStatus = msg.status === 'unavailable' ? 'ok' : msg.status;
+        if (msg.status === 'permission') toast('Allow audio capture for ScreenBridge on the phone');
+        if (msg.status === 'unavailable') toast("The phone couldn't start audio capture");
+        updateAudioButton(); renderAllSettings();
+        break;
       case 'orient':
         if (msg.ok === false && msg.reason === 'permission') toast('Allow “Modify system settings” for ScreenBridge on the phone to rotate it');
         else if (msg.ok === false && msg.reason === 'fixed') toast('Rotation is set in the phone app');
@@ -690,6 +773,7 @@
       lines.push('fps    ' + (state.jpegFrames - lastJpeg));
       lastJpeg = state.jpegFrames;
     }
+    if (S.audio) lines.push('audio  ' + (audio.ctx ? audio.ctx.state : 'off') + ', ' + audio.chunks + ' chunks');
     if (state.quality) lines.push('target ' + state.quality.res + 'p ' + state.quality.fps + 'fps ' + state.quality.mbps + 'Mbps');
     statsBox.textContent = lines.join('\n');
   }, 1000);

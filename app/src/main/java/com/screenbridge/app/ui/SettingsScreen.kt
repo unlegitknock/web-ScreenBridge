@@ -145,6 +145,31 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPicker: (String) -> Unit, onOpenRem
         }
 
         IosSection(
+            header = "Sound",
+            footer = "Plays the sound apps make on this phone through the iPad (when the iPad has sound turned on). " +
+                "Android asks for “record audio” for this – only apps' sound is captured, never the microphone. " +
+                "Some apps block capture, and calls and system sounds aren't included. The phone keeps playing sound too.",
+        ) {
+            IosToggleRow(
+                "Share Phone Audio",
+                Prefs.shareAudio,
+                { Prefs.shareAudio = it; UiPrefs.changed() },
+                icon = Glyph.speaker,
+                iconColor = c.red,
+                showDivider = Prefs.shareAudio && !env.audioAllowed,
+            )
+            if (Prefs.shareAudio && !env.audioAllowed) {
+                IosRow(
+                    "Allow Audio Capture",
+                    subtitle = "You'll be asked when you tap Start Streaming",
+                    titleColor = c.tint,
+                    showDivider = false,
+                    onClick = { SystemActions.openAppInfo(ctx) },
+                )
+            }
+        }
+
+        IosSection(
             header = "Security",
             footer = "The code stops other people on your hotspot from viewing or controlling this phone. It's included in the QR code.",
         ) {
@@ -178,6 +203,15 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPicker: (String) -> Unit, onOpenRem
                 value = when { rc -> "On"; env.remoteControlEnabled -> "Starting…"; else -> "Off" },
                 chevron = true,
                 onClick = onOpenRemote,
+            )
+            IosRow(
+                "Audio Capture",
+                icon = Glyph.speaker,
+                iconColor = c.red,
+                value = if (env.audioAllowed) "Allowed" else "Off",
+                subtitle = "Only for playing phone sound on the iPad",
+                chevron = !env.audioAllowed,
+                onClick = { SystemActions.openAppInfo(ctx) },
             )
             IosRow(
                 "Notifications",

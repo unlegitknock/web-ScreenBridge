@@ -53,6 +53,8 @@ class ClientSession(val conn: WebSocketConnection) {
     @Volatile var lastBytes = 0L
     @Volatile var kbps = 0
     @Volatile var encoderName: String? = null
+    /** Viewer wants the phone's audio. */
+    @Volatile var audio = false
 }
 
 /**
@@ -73,6 +75,9 @@ class StreamEngine(
     private val fixedPriority = Prefs.priority
     private val orientationPref = Prefs.orientation
     private val codec = Prefs.codec
+    private val shareAudio = Prefs.shareAudio
+    private var audioStreamer: AudioStreamer? = null
+    private val audioLock = Any()
 
     // Current targets (shared by all viewers – there is one capture).
     @Volatile private var resolution = if (fixedRes > 0) fixedRes else Prefs.DEFAULT_RES
@@ -175,6 +180,7 @@ class StreamEngine(
             put("touch", touchMode)
             put("codec", codec)
             put("limits", limitsJson())
+            put("audio", audioStatus())
             put("quality", qualityJson())
         }.toString())
         publish()
@@ -197,6 +203,11 @@ class StreamEngine(
             "ack" -> s.awaitingAckSince = 0L
             "refresh" -> capturer?.requestRefresh()
             "quality" -> applyQuality(msg)
+            "audio" -> {
+                s.audio = msg.optBoolean("on") && shareAudio
+                val problem = updateAudio()
+                conn.sendText(JSONObject().put("t", "audio").put("status", problem ?: audioStatus()).toString())
+            }
             "orient" -> applyOrientation(conn, msg.optString("mode"))
             "ping" -> conn.sendText("{\"t\":\"pong\",\"ts\":${msg.optLong("ts")}}")
             in INPUT_TYPES -> {
@@ -216,6 +227,7 @@ class StreamEngine(
     override fun onClosed(conn: WebSocketConnection) {
         val s = sessions.remove(conn.id) ?: return
         closeRtc(s)
+        updateAudio()
         publish()
     }
 
@@ -405,6 +417,31 @@ class StreamEngine(
         publish()
     }
 
+    private fun audioStatus(): String = when {
+        !shareAudio -> "off"
+        context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED -> "permission"
+        else -> "ok"
+    }
+
+    /** Capture audio only while at least one viewer listens. Returns a problem code, if any. */
+    private fun updateAudio(): String? = synchronized(audioLock) {
+        val wanted = !stopped && sessions.values.any { it.audio }
+        val current = audioStreamer
+        if (wanted && current == null) {
+            val a = AudioStreamer(context, projection) { sessions.values }
+            val problem = a.start()
+            if (problem == null) audioStreamer = a
+            problem
+        } else {
+            if (!wanted && current != null) {
+                current.stop()
+                audioStreamer = null
+            }
+            null
+        }
+    }
+
     /** {"t":"orient","mode":"portrait"|"landscape"|"auto"} – rotate the phone if allowed. */
     private fun applyOrientation(conn: WebSocketConnection, mode: String) {
         val reply = JSONObject().put("t", "orient").put("mode", mode)
@@ -525,6 +562,7 @@ class StreamEngine(
         sessions.clear()
         server?.stop()
         server = null
+        synchronized(audioLock) { audioStreamer?.stop(); audioStreamer = null }
         try { capturer?.stopCapture() } catch (_: Exception) {}
         capturer = null
         jpeg?.shutdown()

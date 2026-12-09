@@ -234,6 +234,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 .dk { width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center; color: #fff; }
 .dk:active, .dk.on { background: rgba(255, 255, 255, .16); }
 .dk svg { width: 23px; height: 23px; }
+#dkAudio .slash { display: none; }
+#dkAudio.muted .slash { display: inline; }
+#dkAudio.muted .wave { display: none; }
+#dkAudio.muted { color: rgba(235, 235, 245, .6); }
 .dk-sep { width: .5px; height: 26px; background: rgba(255, 255, 255, .22); margin: 0 4px; }
 #playerGrid:not(.no-nav) ~ #dock .nav-only { display: none; }
 #dockHandle {
