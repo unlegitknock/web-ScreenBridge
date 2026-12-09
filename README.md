@@ -62,6 +62,11 @@ The release APK is signed with the debug key so it installs directly. It is arm6
 - **The iPad may auto-lock.** Safari can't hold a screen wake lock on a plain-HTTP local page. Set iPad Auto-Lock to a longer time, or use the home-screen app.
 - **Audio isn't streamed.** It wasn't requested, and capturing other apps' audio needs a separate consent and only works for apps that allow it.
 
+## Quality settings: phone vs iPad
+Every quality setting in the phone app (resolution, frame rate, maximum data rate, smooth vs sharp, rotation) is either a fixed value or **Let iPad choose** (the default). Fixed values are locked on the iPad and show "Set on phone". The iPad's choices apply live, without restarting the stream.
+
+Frame rate: the stream runs at up to 60 fps. Android only produces a new frame when something on screen changes, so a still screen shows a low number. Compatible (JPEG) mode is capped at 30 fps.
+
 ## Notes for developers
 - `stream/StreamEngine.kt` sets two WebRTC field trials. Without them, libwebrtc on Android **ignores the hotspot interface**, because it isn't an Android `Network`. It can also bind hotspot sockets to Wi-Fi, because "wlan0" is a substring of "swlan0".
 - ICE uses host candidates only (no STUN/TURN). Candidates are filtered to the LAN interface the iPad connected on. Mobile-data and VPN adapters are ignored.

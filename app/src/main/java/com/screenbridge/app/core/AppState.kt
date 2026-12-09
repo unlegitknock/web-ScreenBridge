@@ -18,6 +18,10 @@ data class StreamStatus(
     val fps: Int = 0,
     val bitrateKbps: Int = 0,
     val encoder: String? = null,
+    /** Current targets (set by the phone, or chosen by the iPad). */
+    val targetRes: Int = 0,
+    val targetFps: Int = 0,
+    val targetMbps: Int = 0,
     val error: String? = null,
 )
 

@@ -1,45 +1,21 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.screenbridge.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,8 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,377 +36,255 @@ import com.screenbridge.app.core.ServerStatus
 import com.screenbridge.app.core.StreamStatus
 
 @Composable
-fun MainScreen(onStart: () -> Unit, onStop: () -> Unit, onOpenSettings: () -> Unit) {
+fun MainScreen(
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenRemote: () -> Unit,
+) {
+    val c = LocalIos.current
     val ctx = LocalContext.current
     val stream by AppState.stream.collectAsStateWithLifecycle()
+    val rc by AppState.remoteControlConnected.collectAsStateWithLifecycle()
     val env by rememberEnv()
-    val rcConnected by AppState.remoteControlConnected.collectAsStateWithLifecycle()
     var hotspotConfirmed by rememberSaveable { mutableStateOf(false) }
-    var showHotspotDialog by remember { mutableStateOf(false) }
-    var showRemoteHelp by remember { mutableStateOf(false) }
-
+    var askHotspot by remember { mutableStateOf(false) }
     val hotspotOk = env.hotspotDetected || hotspotConfirmed
-    val startPressed: () -> Unit = {
-        if (!hotspotOk) showHotspotDialog = true else onStart()
-    }
+    val running = stream.status == ServerStatus.RUNNING
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(Brand.gradient))
-                        Spacer(Modifier.width(12.dp))
-                        Text("ScreenBridge", style = MaterialTheme.typography.titleLarge)
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-    ) { padding ->
-        BoxWithConstraints(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            val wide = maxWidth > 720.dp
+    IosPage(title = "ScreenBridge", trailing = { BarButton("Settings", onOpenSettings) }) {
+        stream.error?.let { ErrorCard(it) }
+
+        // ---- hero: status + primary action
+        IosSection {
             Column(
-                Modifier
-                    .widthIn(max = 1040.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val left: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        StatusHero(stream, env.hotspotDetected, hotspotConfirmed)
-                        stream.error?.let { ErrorBanner(it) }
-                        when (stream.status) {
-                            ServerStatus.STOPPED -> GradientButton("Start streaming", onClick = startPressed)
-                            ServerStatus.STARTING -> GradientButton("Starting…", onClick = {}, enabled = false)
-                            ServerStatus.RUNNING -> OutlinedButton(
-                                onClick = onStop,
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                                shape = RoundedCornerShape(20.dp),
-                            ) { Text("Stop streaming", style = MaterialTheme.typography.titleMedium, color = Brand.Bad) }
-                        }
-                    }
+                StatusOrb(stream.status, stream.clients > 0)
+                Spacer(Modifier.height(16.dp))
+                val (title, subtitle) = heroText(stream, hotspotOk)
+                Text(title, style = IosType.title2, color = c.label, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(4.dp))
+                Text(subtitle, style = IosType.subhead, color = c.secondary, textAlign = TextAlign.Center)
+                if (!running) {
+                    Spacer(Modifier.height(20.dp))
+                    IosFilledButton(
+                        text = if (stream.status == ServerStatus.STARTING) "Starting…" else "Start Streaming",
+                        enabled = stream.status == ServerStatus.STOPPED,
+                        onClick = { if (hotspotOk) onStart() else askHotspot = true },
+                    )
                 }
-                val right: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        if (stream.status == ServerStatus.RUNNING) {
-                            ConnectCard(stream)
-                            ViewersCard(stream, rcConnected)
-                        } else {
-                            HotspotCard(env.hotspotDetected, hotspotConfirmed, onConfirm = { hotspotConfirmed = true }) {
-                                SystemActions.openHotspotSettings(ctx)
-                            }
-                        }
-                        RemoteControlCard(rcConnected, env.remoteControlEnabled) { showRemoteHelp = true }
-                        if (stream.status != ServerStatus.RUNNING) HowItWorksCard()
-                    }
-                }
-                if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Box(Modifier.weight(1f)) { left() }
-                        Box(Modifier.weight(1f)) { right() }
-                    }
+            }
+        }
+
+        if (running) {
+            ConnectSection(stream)
+            StreamSection(stream, rc, onOpenRemote)
+            IosSection {
+                IosRow("Stop Streaming", titleColor = c.red, showDivider = false, onClick = onStop)
+            }
+        } else {
+            IosSection(
+                header = "Before you start",
+                footer = if (env.hotspotDetected) {
+                    "Join this hotspot on the iPad in Settings › Wi‑Fi. Video stays between the two devices and never uses mobile data."
                 } else {
-                    left()
-                    right()
+                    "Turn on Mobile Hotspot, then join it on the iPad. Video stays between the two devices and never uses mobile data."
+                },
+            ) {
+                IosRow(
+                    "Wi‑Fi Hotspot",
+                    icon = Glyph.hotspot,
+                    iconColor = if (hotspotOk) c.green else c.orange,
+                    value = when {
+                        env.hotspotDetected -> "On"
+                        hotspotConfirmed -> "On (confirmed)"
+                        else -> "Not detected"
+                    },
+                    chevron = true,
+                    onClick = { SystemActions.openHotspotSettings(ctx) },
+                )
+                if (!hotspotOk) {
+                    IosRow("My hotspot is on", titleColor = c.tint, onClick = { hotspotConfirmed = true })
                 }
-                Spacer(Modifier.height(24.dp))
+                IosRow(
+                    "Remote Control",
+                    icon = Glyph.touch,
+                    iconColor = if (rc) c.blue else c.gray,
+                    value = if (rc) "On" else "Off",
+                    chevron = true,
+                    showDivider = false,
+                    onClick = onOpenRemote,
+                )
+            }
+            IosSection(header = "How to connect") {
+                val steps = listOf(
+                    "Turn on Mobile Hotspot on this phone.",
+                    "On the iPad, join the hotspot in Settings › Wi‑Fi.",
+                    "Tap Start Streaming and choose “Entire screen”.",
+                    "Scan the QR code with the iPad camera.",
+                )
+                steps.forEachIndexed { i, s -> StepRow(i + 1, s, i < steps.lastIndex) }
             }
         }
     }
 
-    if (showHotspotDialog) {
-        AlertDialog(
-            onDismissRequest = { showHotspotDialog = false },
-            icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = Brand.Warn) },
-            title = { Text("Hotspot not detected") },
-            text = {
-                Text(
-                    "ScreenBridge couldn't find your Wi-Fi hotspot. Turn it on in Settings → Connections → " +
-                        "Mobile Hotspot and Tethering, then connect your iPad to it.\n\n" +
-                        "If the hotspot is already on (or your iPad is on the same Wi-Fi as this phone), you can start anyway.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showHotspotDialog = false
-                    hotspotConfirmed = true
-                    onStart()
-                }) { Text("It's on – start") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showHotspotDialog = false
-                    SystemActions.openHotspotSettings(ctx)
-                }) { Text("Open hotspot settings") }
-            },
+    if (askHotspot) {
+        IosAlert(
+            title = "Hotspot Not Detected",
+            message = "Turn on Mobile Hotspot and join it from the iPad. If it's already on, or both devices share the same Wi‑Fi, you can start anyway.",
+            buttons = listOf(
+                alertButton("Open Hotspot Settings") { askHotspot = false; SystemActions.openHotspotSettings(ctx) },
+                alertButton("Start Anyway", preferred = true) { askHotspot = false; hotspotConfirmed = true; onStart() },
+                alertButton("Cancel") { askHotspot = false },
+            ),
+            onDismiss = { askHotspot = false },
         )
     }
+}
 
-    if (showRemoteHelp) {
-        RemoteControlHelpDialog(onDismiss = { showRemoteHelp = false })
+private fun heroText(s: StreamStatus, hotspotOk: Boolean): Pair<String, String> = when (s.status) {
+    ServerStatus.STOPPED -> "Ready to Stream" to
+        if (hotspotOk) "Start, then open the link on your iPad." else "Turn on your hotspot and join it from the iPad."
+    ServerStatus.STARTING -> "Starting…" to "Waiting for screen‑sharing permission."
+    ServerStatus.RUNNING -> when (s.clients) {
+        0 -> "Streaming" to "Waiting for your iPad to connect."
+        1 -> "iPad Connected" to "Your screen is live on the iPad."
+        else -> "${s.clients} Devices Connected" to "Your screen is live."
     }
 }
 
 @Composable
-private fun StatusHero(stream: StreamStatus, hotspotDetected: Boolean, hotspotConfirmed: Boolean) {
-    val running = stream.status == ServerStatus.RUNNING
-    val (title, subtitle) = when (stream.status) {
-        ServerStatus.STOPPED -> "Ready to stream" to
-            if (hotspotDetected || hotspotConfirmed) "Tap Start, then open the link on your iPad."
-            else "Turn on your hotspot and connect your iPad to it."
-        ServerStatus.STARTING -> "Starting…" to "Waiting for screen-sharing permission."
-        ServerStatus.RUNNING -> when {
-            stream.clients == 0 -> "Streaming" to "Waiting for your iPad to open the link…"
-            stream.clients == 1 -> "Streaming" to "1 device is watching your screen."
-            else -> "Streaming" to "${stream.clients} devices are watching your screen."
-        }
+private fun StatusOrb(status: ServerStatus, viewer: Boolean) {
+    val c = LocalIos.current
+    val color = when {
+        status == ServerStatus.RUNNING && viewer -> c.green
+        status == ServerStatus.RUNNING -> c.tint
+        else -> c.tint
     }
     Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(
-                if (running) Brand.gradient
-                else androidx.compose.ui.graphics.Brush.linearGradient(
-                    listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surface),
-                ),
-            )
-            .padding(24.dp),
+        Modifier.size(88.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(if (running) Color.White.copy(alpha = 0.2f) else MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (stream.status == ServerStatus.STARTING) {
-                        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
-                    } else {
-                        Icon(
-                            if (running) Icons.Filled.CheckCircle else Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            tint = if (running) Color.White else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.width(16.dp))
-                Column {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = if (running) Color.White else MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (running) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (running) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatTile("Picture", if (stream.height > 0) "${minOf(stream.width, stream.height)}p" else "–", Modifier.weight(1f), onDark = true)
-                    StatTile("Frames/sec", if (stream.clients > 0) "${stream.fps}" else "–", Modifier.weight(1f), onDark = true)
-                    StatTile("Data rate", if (stream.bitrateKbps > 0) "%.1f Mbps".format(stream.bitrateKbps / 1000f) else "–", Modifier.weight(1f), onDark = true)
-                }
+        Box(Modifier.size(64.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+            when (status) {
+                ServerStatus.STARTING -> CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 3.dp)
+                ServerStatus.RUNNING -> GlyphIcon(if (viewer) Glyph.check else Glyph.hotspot, Color.White, Modifier.size(32.dp))
+                ServerStatus.STOPPED -> GlyphIcon(Glyph.play, Color.White, Modifier.size(30.dp))
             }
         }
     }
 }
 
 @Composable
-private fun ErrorBanner(message: String) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
-            .padding(16.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-        Spacer(Modifier.width(12.dp))
-        Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-    }
-}
-
-@Composable
-private fun ConnectCard(stream: StreamStatus) {
+private fun ConnectSection(stream: StreamStatus) {
+    val c = LocalIos.current
     val ctx = LocalContext.current
-    SectionCard(title = "Open on your iPad") {
-        val url = stream.url
+    val url = stream.url
+    IosSection(
+        header = "Connect your iPad",
+        footer = if (Prefs.requireCode) {
+            "Scan with the iPad camera – the code is included. Typing the address instead? Safari will ask for the code."
+        } else {
+            "Scan with the iPad camera, or type the address into Safari."
+        },
+    ) {
         if (url == null) {
             Text(
-                "No local network found. Turn on your hotspot (or join the same Wi-Fi as your iPad). " +
-                    "The address appears here automatically.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "No local network yet. Turn on the hotspot (or join the iPad's Wi‑Fi) – the address appears here automatically.",
+                style = IosType.subhead,
+                color = c.secondary,
+                modifier = Modifier.padding(20.dp),
             )
-        } else {
-            Text(
-                "Scan with the iPad camera, or type this address into Safari:",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                QrCode(url, Modifier.widthIn(max = 240.dp).fillMaxWidth(0.7f))
-            }
+            return@IosSection
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            QrCode(url, Modifier.widthIn(max = 220.dp).fillMaxWidth(0.62f))
             SelectionContainer {
-                Text(
-                    url.substringBefore('?'),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontFamily = FontFamily.Monospace,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Text(url.substringBefore('?'), style = IosType.title3, color = c.label, textAlign = TextAlign.Center)
             }
             if (Prefs.requireCode) {
-                Text(
-                    "Access code: ${Prefs.accessCode}",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    "Included in the QR code and copied link. Only needed if you type the address.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                CodeTiles(Prefs.accessCode)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = { SystemActions.copy(ctx, "ScreenBridge link", url) }, modifier = Modifier.weight(1f).height(52.dp)) {
-                    Text("Copy link")
-                }
-                FilledTonalButton(onClick = { SystemActions.share(ctx, url) }, modifier = Modifier.weight(1f).height(52.dp)) {
-                    Text("Share")
-                }
+                IosTintedButton("Copy Link", Glyph.copy, { SystemActions.copy(ctx, "ScreenBridge link", url) }, Modifier.weight(1f))
+                IosTintedButton("Share", Glyph.share, { SystemActions.share(ctx, url) }, Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun ViewersCard(stream: StreamStatus, rcConnected: Boolean) {
-    SectionCard(title = "Connection") {
-        val (text, color) = when {
-            stream.clients == 0 -> "No device connected yet" to Brand.Warn
-            stream.compatClients > 0 && stream.videoClients == 0 -> "Connected · compatibility mode" to Brand.Good
-            else -> "Connected · smooth video" to Brand.Good
-        }
-        StatusPill(text, color)
-        InfoRow("Devices connected", "${stream.clients}")
-        InfoRow("Remote control", if (rcConnected) "On" else "Off (view only)")
-        if (stream.clients == 0) {
-            Text(
-                "Make sure the iPad is connected to this phone's hotspot, then open the link in Safari.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HotspotCard(detected: Boolean, confirmed: Boolean, onConfirm: () -> Unit, onOpenSettings: () -> Unit) {
-    SectionCard(title = "Wi-Fi hotspot") {
-        when {
-            detected -> StatusPill("Hotspot is on", Brand.Good)
-            confirmed -> StatusPill("You confirmed the hotspot is on", Brand.Good)
-            else -> StatusPill("Hotspot looks off", Brand.Warn)
-        }
-        Text(
-            if (detected) "Connect your iPad to this phone's hotspot in iPad Settings → Wi-Fi."
-            else "Turn on Mobile Hotspot, then connect your iPad to it. Nothing is sent over mobile data – " +
-                "video stays between your phone and iPad.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun StreamSection(s: StreamStatus, rc: Boolean, onOpenRemote: () -> Unit) {
+    val c = LocalIos.current
+    val chooser = { fixed: Boolean -> if (fixed) "set on this phone" else "chosen on iPad" }
+    IosSection(header = "Stream") {
+        IosRow(
+            "iPad",
+            value = when (s.clients) { 0 -> "Not connected"; 1 -> "Connected"; else -> "${s.clients} connected" },
+            trailing = { StatusDot(if (s.clients > 0) c.green else c.orange) },
         )
-        if (!detected) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = onOpenSettings, modifier = Modifier.weight(1f).height(52.dp)) { Text("Open settings") }
-                if (!confirmed) {
-                    OutlinedButton(onClick = onConfirm, modifier = Modifier.weight(1f).height(52.dp)) { Text("It's on") }
-                }
+        IosRow(
+            "Video",
+            value = when {
+                s.clients == 0 -> "–"
+                s.compatClients > 0 && s.videoClients == 0 -> "Compatible"
+                else -> "Smooth"
+            },
+        )
+        IosRow(
+            "Picture",
+            value = if (s.width > 0) "${s.width} × ${s.height}" else "–",
+            subtitle = "Up to ${s.targetRes}p, ${chooser(Prefs.resolution > 0)}",
+        )
+        IosRow(
+            "Frame Rate",
+            value = if (s.clients > 0) "${s.fps} fps" else "–",
+            subtitle = "Up to ${s.targetFps} fps, ${chooser(Prefs.fps > 0)}",
+        )
+        IosRow(
+            "Data Rate",
+            value = if (s.bitrateKbps > 0) "%.1f Mbps".format(s.bitrateKbps / 1000f) else "–",
+            subtitle = "Up to ${s.targetMbps} Mbps, ${chooser(Prefs.bitrateMbps > 0)}",
+        )
+        IosRow(
+            "Remote Control",
+            value = if (rc) "On" else "Off",
+            chevron = true,
+            showDivider = false,
+            onClick = onOpenRemote,
+        )
+    }
+}
+
+@Composable
+private fun StepRow(n: Int, text: String, divider: Boolean) {
+    val c = LocalIos.current
+    Column {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(26.dp).clip(CircleShape).background(c.tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                Text("$n", style = IosType.subhead, color = c.tint)
             }
+            Spacer(Modifier.width(14.dp))
+            Text(text, style = IosType.body, color = c.label)
         }
+        if (divider) Box(Modifier.padding(start = 56.dp).fillMaxWidth().height(0.5.dp).background(c.separator))
     }
 }
 
 @Composable
-private fun RemoteControlCard(connected: Boolean, enabledInSettings: Boolean, onHelp: () -> Unit) {
-    SectionCard(title = "Remote control") {
-        when {
-            connected -> StatusPill("On – your iPad can tap, swipe and type", Brand.Good)
-            enabledInSettings -> StatusPill("Switching on…", Brand.Warn)
-            else -> StatusPill("Off – view only", Brand.Warn)
-        }
-        if (!connected) {
-            Text(
-                "To control the phone from your iPad, switch on “ScreenBridge remote control” in Accessibility settings. " +
-                    "This is a one-time step.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FilledTonalButton(onClick = onHelp, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Turn on remote control") }
+private fun ErrorCard(message: String) {
+    val c = LocalIos.current
+    IosSection {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Top) {
+            IconTile(Glyph.warning, c.red)
+            Spacer(Modifier.width(14.dp))
+            Text(message, style = IosType.subhead, color = c.label, modifier = Modifier.padding(top = 4.dp))
         }
     }
-}
-
-@Composable
-private fun HowItWorksCard() {
-    SectionCard(title = "How to connect") {
-        NumberedStep(1, "Turn on this phone's Mobile Hotspot.")
-        NumberedStep(2, "On your iPad, join the hotspot in Settings → Wi-Fi.")
-        NumberedStep(3, "Come back to ScreenBridge.")
-        NumberedStep(4, "Tap Start streaming and choose “Share entire screen”.")
-        NumberedStep(5, "Open the link (or scan the QR code) in Safari on the iPad.")
-    }
-}
-
-@Composable
-fun RemoteControlHelpDialog(onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Info, contentDescription = null) },
-        title = { Text("Turn on remote control") },
-        text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                NumberedStep(1, "Tap “Open Accessibility”. Go to Installed apps → ScreenBridge remote control and switch it on.")
-                NumberedStep(
-                    2,
-                    "If it's greyed out or says “Restricted setting”: tap “Open App info”, then the ⋮ menu (top right) → " +
-                        "“Allow restricted settings”, confirm, and repeat step 1.",
-                )
-                Text(
-                    "Android shows a strong warning because this permission can control the phone. ScreenBridge only " +
-                        "performs the taps and typing you send from your connected iPad, and nothing when streaming is off.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onDismiss(); SystemActions.openRemoteControlSettings(ctx) }) { Text("Open Accessibility") }
-        },
-        dismissButton = {
-            TextButton(onClick = { SystemActions.openAppInfo(ctx) }) { Text("Open App info") }
-        },
-    )
 }

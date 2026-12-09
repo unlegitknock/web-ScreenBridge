@@ -18,9 +18,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class JpegStreamer(
     private val sessions: () -> Collection<ClientSession>,
-    maxFps: Int,
+    private val maxFps: () -> Int,
 ) {
-    private val minIntervalNs = 1_000_000_000L / maxFps.coerceIn(5, 30)
     private val encoder = Executors.newSingleThreadExecutor { r -> Thread(r, "jpeg-encoder").apply { isDaemon = true } }
     private val busy = AtomicBoolean(false)
     private var lastNs = 0L
@@ -29,6 +28,7 @@ class JpegStreamer(
     /** Called on the capture thread for every delivered frame. */
     fun offer(frame: VideoFrame) {
         val now = System.nanoTime()
+        val minIntervalNs = 1_000_000_000L / maxFps().coerceIn(5, 30)
         if (now - lastNs < minIntervalNs || busy.get()) return
         val nowMs = SystemClock.uptimeMillis()
         val targets = sessions().filter { s ->

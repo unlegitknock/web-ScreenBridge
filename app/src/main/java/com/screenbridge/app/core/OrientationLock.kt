@@ -14,8 +14,10 @@ object OrientationLock {
 
     fun canWrite(context: Context): Boolean = Settings.System.canWrite(context)
 
-    fun apply(context: Context, mode: String) {
-        if (mode == "auto" || !canWrite(context)) return
+    /** @return false if [mode] needs rotating but the permission is missing. */
+    fun apply(context: Context, mode: String): Boolean {
+        if (mode != "portrait" && mode != "landscape") { restore(context); return true }
+        if (!canWrite(context)) return false
         val cr = context.contentResolver
         try {
             if (saved == null) {
@@ -28,7 +30,9 @@ object OrientationLock {
                 if (mode == "landscape") Surface.ROTATION_90 else Surface.ROTATION_0,
             )
         } catch (_: Exception) {
+            return false
         }
+        return true
     }
 
     fun restore(context: Context) {

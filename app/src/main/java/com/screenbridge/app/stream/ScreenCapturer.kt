@@ -168,6 +168,18 @@ class ScreenCapturer(
         }
     }
 
+    /** Change resolution (short side) and frame rate while capturing. */
+    fun setTarget(shortSidePx: Int, framerate: Int) {
+        fps = framerate.coerceIn(5, 60)
+        if (!started) { shortSide = shortSidePx; return }
+        helper.handler.post {
+            if (shortSide != shortSidePx) {
+                shortSide = shortSidePx
+                updateSize()
+            }
+        }
+    }
+
     /** Ask for a fresh frame soon (e.g. a new viewer joined). */
     fun requestRefresh() {
         if (!started) return

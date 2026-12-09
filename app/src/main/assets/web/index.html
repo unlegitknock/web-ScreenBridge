@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ScreenBridge">
-<meta name="theme-color" content="#0b0d1a">
+<meta name="color-scheme" content="light dark">
 <meta name="format-detection" content="telephone=no">
 <title>ScreenBridge</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -16,91 +16,113 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div id="app" class="nav-bottom">
-  <header id="bar">
-    <div class="brand"><span class="logo"></span><span id="deviceName">ScreenBridge</span></div>
-    <button id="statusPill" class="pill" type="button" aria-label="Connection status"><span class="dot"></span><span id="statusText">Connecting…</span></button>
-    <div class="actions">
-      <button class="icon-btn" id="kbdBtn" type="button" aria-label="Keyboard" title="Keyboard">
-        <svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"/></svg>
-      </button>
-      <button class="icon-btn" id="fsBtn" type="button" aria-label="Full screen" title="Full screen">
-        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-      </button>
-      <button class="icon-btn" id="menuBtn" type="button" aria-label="More" title="More">
-        <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
-      </button>
-    </div>
-  </header>
 
-  <main id="stage">
-    <video id="video" playsinline autoplay muted disablepictureinpicture></video>
-    <img id="jpeg" alt="" draggable="false">
-    <div id="touch" aria-label="Phone screen"></div>
-    <div id="stats" hidden></div>
-    <div id="banner" hidden></div>
-    <div id="overlay">
-      <div class="card">
-        <div class="spinner" id="spinner"></div>
-        <h1 id="ovTitle">Connecting to your phone…</h1>
-        <p id="ovText">Make sure this iPad is connected to the phone's hotspot.</p>
-        <button class="primary" id="ovBtn" type="button" hidden>Reconnect</button>
-        <form id="codeForm" hidden autocomplete="off">
-          <input id="codeInput" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" aria-label="Access code">
-          <button class="primary" type="submit">Connect</button>
-        </form>
-      </div>
-    </div>
-  </main>
+<!-- ============================================================ Home (main menu) -->
+<section id="home" class="page">
+  <div class="scroller">
+    <header class="large-title">
+      <h1>ScreenBridge</h1>
+    </header>
 
-  <nav id="navbar">
-    <button class="nav-btn" data-nav="back" type="button" aria-label="Back">
-      <svg viewBox="0 0 24 24"><path d="M15.5 5.5 8.5 12l7 6.5"/></svg>
-    </button>
-    <button class="nav-btn" data-nav="home" type="button" aria-label="Home">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg>
-    </button>
-    <button class="nav-btn" data-nav="recents" type="button" aria-label="Recent apps">
-      <svg viewBox="0 0 24 24"><path d="M7 6v12M12 6v12M17 6v12"/></svg>
-    </button>
-  </nav>
+    <div class="home-grid">
+      <div class="col">
+        <div class="group connect-card">
+          <div class="device">
+            <div class="device-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.4"/><path d="M10.5 5h3"/></svg>
+            </div>
+            <div class="device-text">
+              <div id="homeDevice" class="device-name">Your phone</div>
+              <div id="homeStatus" class="device-status"><span class="dot"></span><span id="homeStatusText">Looking for your phone…</span></div>
+            </div>
+          </div>
 
-  <div id="menu" hidden>
-    <div class="menu-section">
-      <div class="menu-title">Video</div>
-      <div class="seg" data-setting="video">
-        <button type="button" data-value="auto">Auto</button>
-        <button type="button" data-value="webrtc">Smooth</button>
-        <button type="button" data-value="jpeg">Compatible</button>
+          <div id="codeBlock" class="code-block">
+            <label for="codeInput" class="code-label">Access code shown on the phone</label>
+            <div class="code-tiles" id="codeTiles">
+              <span></span><span></span><span></span><i></i><span></span><span></span><span></span>
+              <input id="codeInput" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" aria-label="Access code">
+            </div>
+            <div id="codeError" class="code-error" hidden>That code didn't match. Check the code in the ScreenBridge app.</div>
+          </div>
+
+          <button id="connectBtn" class="btn-filled" type="button">Connect</button>
+          <p id="homeMessage" class="home-message" hidden></p>
+        </div>
+        <p class="footnote pad">Tip: in Safari, tap Share › Add to Home Screen to open ScreenBridge like an app, full screen.</p>
       </div>
+
+      <div class="col" id="homeSettings"></div>
     </div>
-    <div class="menu-section">
-      <div class="menu-title">Touch</div>
-      <div class="seg" data-setting="touch">
-        <button type="button" data-value="live">Live</button>
-        <button type="button" data-value="compat">Compatible</button>
+  </div>
+</section>
+
+<!-- ============================================================ Player -->
+<section id="player" class="page" hidden>
+  <div id="playerGrid" class="nav-bottom">
+    <main id="stage">
+      <video id="video" playsinline autoplay muted disablepictureinpicture></video>
+      <img id="jpeg" alt="" draggable="false">
+      <div id="touch" aria-label="Phone screen"></div>
+      <div id="stats" hidden></div>
+      <div id="banner" hidden></div>
+      <div id="overlay">
+        <div class="ov-card">
+          <div class="spinner" id="spinner"></div>
+          <h2 id="ovTitle">Connecting…</h2>
+          <p id="ovText"></p>
+          <div class="ov-actions">
+            <button class="btn-filled small" id="ovBtn" type="button" hidden>Try Again</button>
+            <button class="btn-plain" id="ovHome" type="button">Main Menu</button>
+          </div>
+        </div>
       </div>
+    </main>
+
+    <nav id="navbar" aria-label="Android buttons">
+      <button class="nav-btn" data-nav="back" type="button" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 4.5 7.5 12l7.5 7.5"/></svg></button>
+      <button class="nav-btn" data-nav="home" type="button" aria-label="Home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg></button>
+      <button class="nav-btn" data-nav="recents" type="button" aria-label="Recent apps"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg></button>
+    </nav>
+  </div>
+
+  <!-- Quick controls -->
+  <div id="dock" class="open">
+    <div id="dockBar" role="toolbar" aria-label="Quick controls">
+      <button class="dk nav-only" data-nav="back" type="button" title="Back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 4.5 7.5 12l7.5 7.5"/></svg></button>
+      <button class="dk nav-only" data-nav="home" type="button" title="Home" aria-label="Home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg></button>
+      <button class="dk nav-only" data-nav="recents" type="button" title="Recent apps" aria-label="Recent apps"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg></button>
+      <span class="dk-sep nav-only"></span>
+      <button class="dk" id="dkKeyboard" type="button" title="Keyboard" aria-label="Keyboard"><svg viewBox="0 0 24 24"><path d="M4 6.5h16a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V8A1.5 1.5 0 0 1 4 6.5zM6.5 10.5h.01M10 10.5h.01M14 10.5h.01M17.5 10.5h.01M7.5 14h9"/></svg></button>
+      <button class="dk" id="dkRotate" type="button" title="Rotate phone" aria-label="Rotate phone"><svg viewBox="0 0 24 24"><path d="M9 3.5h4a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM18.6 8a6.5 6.5 0 0 1 0 8M16.6 15.6l2 .5.6-2"/></svg></button>
+      <button class="dk" data-nav="voldown" type="button" title="Volume down" aria-label="Volume down"><svg viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4zM15.5 12h4"/></svg></button>
+      <button class="dk" data-nav="volup" type="button" title="Volume up" aria-label="Volume up"><svg viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4zM15.5 12h4M17.5 10v4"/></svg></button>
+      <button class="dk" data-nav="notifications" type="button" title="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6.5 16v-5a5.5 5.5 0 0 1 11 0v5l1.5 2H5zM10 20.5a2 2 0 0 0 4 0"/></svg></button>
+      <button class="dk" id="dkFullscreen" type="button" title="Full screen" aria-label="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <span class="dk-sep"></span>
+      <button class="dk" id="dkSettings" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg></button>
+      <button class="dk" id="dkExit" type="button" title="Main menu" aria-label="Main menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <button class="dk" id="dkCollapse" type="button" title="Hide controls" aria-label="Hide controls"><svg viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg></button>
     </div>
-    <div class="menu-section">
-      <div class="menu-title">Phone</div>
-      <div class="grid">
-        <button type="button" data-nav="notifications">Notifications</button>
-        <button type="button" data-nav="quick">Quick settings</button>
-        <button type="button" data-nav="voldown">Volume −</button>
-        <button type="button" data-nav="volup">Volume +</button>
-        <button type="button" data-nav="screenshot">Screenshot</button>
-        <button type="button" data-nav="power">Power menu</button>
-      </div>
-    </div>
-    <div class="menu-section row">
-      <button type="button" id="statsBtn">Show stats</button>
-      <button type="button" id="reconnectBtn">Reconnect</button>
-    </div>
+    <button id="dockHandle" type="button" aria-label="Show controls"><svg viewBox="0 0 24 24"><path d="M6 14.5l6-6 6 6"/></svg></button>
   </div>
 
   <div id="toast" hidden></div>
   <textarea id="kbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on phone"></textarea>
+</section>
+
+<!-- ============================================================ Settings sheet (in player) -->
+<div id="sheetBackdrop" hidden>
+  <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-bar">
+      <span></span>
+      <h3 id="sheetTitle">Settings</h3>
+      <button id="sheetDone" class="bar-btn" type="button">Done</button>
+    </div>
+    <div class="sheet-body" id="sheetSettings"></div>
+  </div>
 </div>
+
 <script src="app.js"></script>
 </body>
 </html>

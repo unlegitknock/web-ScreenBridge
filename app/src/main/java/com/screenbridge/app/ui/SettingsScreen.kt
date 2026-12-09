@@ -1,52 +1,25 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.screenbridge.app.ui
 
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.screenbridge.app.BuildConfig
@@ -55,248 +28,290 @@ import com.screenbridge.app.core.Prefs
 import com.screenbridge.app.core.ServerStatus
 import com.screenbridge.app.net.LanKind
 
+/** Bumped whenever a setting changes so pages re-read [Prefs]. */
+object UiPrefs {
+    var version by mutableIntStateOf(0)
+    fun changed() { version++ }
+}
+
+/** A list of options shown on its own page with a checkmark, like iOS Settings. */
+class Picker(
+    val title: String,
+    val footer: String?,
+    val options: List<Pair<String, String>>,
+    val get: () -> String,
+    val set: (String) -> Unit,
+) {
+    fun label(): String = options.firstOrNull { it.first == get() }?.second ?: get()
+}
+
+private const val IPAD = "Let iPad choose"
+
+val Pickers: Map<String, Picker> = mapOf(
+    "res" to Picker(
+        "Resolution",
+        "Higher resolutions look sharper and use more battery.",
+        listOf("0" to IPAD, "480" to "480p", "720" to "720p", "1080" to "1080p"),
+        { Prefs.resolution.toString() }, { Prefs.resolution = it.toInt() },
+    ),
+    "fps" to Picker(
+        "Frame Rate",
+        "60 fps feels smoothest. 30 fps uses less battery. Android only sends new frames when something on screen changes, so a still screen shows a low number.",
+        listOf("0" to IPAD, "15" to "15 fps", "30" to "30 fps", "60" to "60 fps"),
+        { Prefs.fps.toString() }, { Prefs.fps = it.toInt() },
+    ),
+    "mbps" to Picker(
+        "Maximum Data Rate",
+        "6–10 Mbps is plenty for 1080p over a hotspot. Higher values help fast motion.",
+        listOf("0" to IPAD) + listOf(2, 4, 6, 8, 12, 16, 20).map { it.toString() to "$it Mbps" },
+        { Prefs.bitrateMbps.toString() }, { Prefs.bitrateMbps = it.toInt() },
+    ),
+    "priority" to Picker(
+        "When the Connection Is Busy",
+        "Smoothness keeps the frame rate and lowers detail for a moment. Sharpness keeps text crisp and lowers the frame rate.",
+        listOf("ipad" to IPAD, "smooth" to "Keep it smooth", "sharp" to "Keep it sharp"),
+        { Prefs.priority }, { Prefs.priority = it },
+    ),
+    "codec" to Picker(
+        "Video Format",
+        "H.264 uses the phone's hardware encoder and is recommended. VP8 is a software fallback.",
+        listOf("H264" to "H.264", "VP8" to "VP8"),
+        { Prefs.codec }, { Prefs.codec = it },
+    ),
+    "orient" to Picker(
+        "Phone Rotation",
+        "Rotating the phone needs the “Modify system settings” permission. Apps that lock their own orientation keep it.",
+        listOf("ipad" to IPAD, "portrait" to "Always portrait", "landscape" to "Always landscape", "none" to "Never rotate"),
+        { Prefs.orientation }, { Prefs.orientation = it },
+    ),
+    "touch" to Picker(
+        "Touch Mode",
+        "Live follows your finger, so long presses and dragging work naturally. Compatible sends each gesture when you lift your finger – try it if touches misbehave. The iPad can override this.",
+        listOf("live" to "Live", "compat" to "Compatible"),
+        { Prefs.touchMode }, { Prefs.touchMode = it },
+    ),
+)
+
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+fun SettingsScreen(onBack: () -> Unit, onOpenPicker: (String) -> Unit, onOpenRemote: () -> Unit) {
+    val c = LocalIos.current
     val ctx = LocalContext.current
     val stream by AppState.stream.collectAsStateWithLifecycle()
-    val rcConnected by AppState.remoteControlConnected.collectAsStateWithLifecycle()
+    val rc by AppState.remoteControlConnected.collectAsStateWithLifecycle()
     val env by rememberEnv()
-    var showRemoteHelp by remember { mutableStateOf(false) }
-
-    var resolution by remember { mutableIntStateOf(Prefs.resolution) }
-    var fps by remember { mutableIntStateOf(Prefs.fps) }
-    var bitrate by remember { mutableIntStateOf(Prefs.bitrateMbps) }
-    var codec by remember { mutableStateOf(Prefs.codec) }
-    var orientation by remember { mutableStateOf(Prefs.orientation) }
+    @Suppress("UNUSED_VARIABLE") val v = UiPrefs.version // re-read prefs after changes
     var portText by remember { mutableStateOf(Prefs.port.toString()) }
-    var requireCode by remember { mutableStateOf(Prefs.requireCode) }
-    var code by remember { mutableStateOf(Prefs.accessCode) }
-    var keepAwake by remember { mutableStateOf(Prefs.keepAwake) }
-    var touchMode by remember { mutableStateOf(Prefs.touchMode) }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+    IosPage(title = "Settings", backLabel = "ScreenBridge", onBack = onBack) {
+        if (stream.status != ServerStatus.STOPPED) {
+            Text(
+                "Changes apply the next time you start streaming.",
+                style = IosType.footnote,
+                color = c.secondary,
+                modifier = Modifier.padding(horizontal = 32.dp),
             )
-        },
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Column(
-                Modifier
-                    .widthIn(max = 720.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                if (stream.status != ServerStatus.STOPPED) {
-                    Text(
-                        "Changes apply the next time you start streaming.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        }
 
-                SectionCard(title = "Video quality") {
-                    Label("Resolution", "Higher looks sharper but uses more battery.")
-                    Choice(listOf(480 to "480p", 720 to "720p", 1080 to "1080p"), resolution) { resolution = it; Prefs.resolution = it }
-                    Label("Frame rate", "60 fps is smoothest; 30 fps saves battery.")
-                    Choice(listOf(15 to "15", 30 to "30", 60 to "60"), fps) { fps = it; Prefs.fps = it }
-                    Label("Maximum bitrate: $bitrate Mbps", "4–6 Mbps is plenty for 720p on a hotspot.")
-                    Slider(
-                        value = bitrate.toFloat(),
-                        onValueChange = { bitrate = it.toInt().coerceIn(1, 12) },
-                        onValueChangeFinished = { Prefs.bitrateMbps = bitrate },
-                        valueRange = 1f..12f,
-                        steps = 10,
-                    )
-                    Label("Video codec", "H.264 uses the phone's hardware encoder (recommended).")
-                    Choice(listOf("H264" to "H.264", "VP8" to "VP8"), codec) { codec = it; Prefs.codec = it }
-                }
+        IosSection(
+            header = "Quality",
+            footer = "“Let iPad choose” lets the iPad set this from its own settings. Any other value is fixed here and locked on the iPad.",
+        ) {
+            PickerRow("res", Glyph.quality, c.tint)
+            PickerRow("fps", Glyph.speed, c.orange)
+            PickerRow("mbps", Glyph.gauge, c.teal)
+            PickerRow("priority", Glyph.sun, c.blue)
+            PickerRow("codec", Glyph.film, c.gray, divider = false)
+        }
 
-                SectionCard(title = "Display") {
-                    Label(
-                        "Phone orientation while streaming",
-                        "Portrait/Landscape rotate the phone itself (apps that force an orientation keep theirs).",
-                    )
-                    Choice(listOf("auto" to "Automatic", "portrait" to "Portrait", "landscape" to "Landscape"), orientation) {
-                        orientation = it; Prefs.orientation = it
-                    }
-                    if (orientation != "auto" && !env.canWriteSettings) {
-                        Text(
-                            "Needs the “Modify system settings” permission.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Brand.Warn,
-                        )
-                        FilledTonalButton(onClick = { SystemActions.openWriteSettings(ctx) }) { Text("Allow") }
-                    }
-                    ToggleRow(
-                        "Keep phone screen on",
-                        "A dark screen streams a black picture. Needs remote control switched on.",
-                        keepAwake,
-                    ) { keepAwake = it; Prefs.keepAwake = it }
-                }
+        IosSection(header = "Phone") {
+            PickerRow("orient", Glyph.rotate, c.blue)
+            if (Prefs.orientation != "none" && !env.canWriteSettings) {
+                IosRow(
+                    "Allow Rotation",
+                    subtitle = "Grant “Modify system settings”",
+                    titleColor = c.tint,
+                    onClick = { SystemActions.openWriteSettings(ctx) },
+                )
+            }
+            IosToggleRow(
+                "Keep Screen On",
+                Prefs.keepAwake,
+                { Prefs.keepAwake = it; UiPrefs.changed() },
+                icon = Glyph.sun,
+                iconColor = c.orange,
+                subtitle = "A dark screen streams black. Needs Remote Control.",
+            )
+            PickerRow("touch", Glyph.touch, c.tint, divider = false)
+        }
 
-                SectionCard(title = "Touch & connection") {
-                    Label("Touch mode", "Live follows your finger. Compatible sends each gesture when you lift your finger – try it if touches misbehave.")
-                    Choice(listOf("live" to "Live", "compat" to "Compatible"), touchMode) { touchMode = it; Prefs.touchMode = it }
-                    ToggleRow("Require access code", "Stops other people on your hotspot from viewing or controlling the phone.", requireCode) {
-                        requireCode = it; Prefs.requireCode = it
-                    }
-                    if (requireCode) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Code: $code", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { Prefs.regenerateAccessCode(); code = Prefs.accessCode }) { Text("New code") }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = portText,
-                        onValueChange = { v ->
-                            portText = v.filter { it.isDigit() }.take(5)
-                            portText.toIntOrNull()?.takeIf { it in 1024..65535 }?.let { Prefs.port = it }
-                        },
-                        label = { Text("Server port") },
-                        supportingText = { Text("1024–65535. Default 8080.") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+        IosSection(
+            header = "Security",
+            footer = "The code stops other people on your hotspot from viewing or controlling this phone. It's included in the QR code.",
+        ) {
+            IosToggleRow("Require Access Code", Prefs.requireCode, { Prefs.requireCode = it; UiPrefs.changed() }, icon = Glyph.lock, iconColor = c.green)
+            if (Prefs.requireCode) {
+                IosRow("Access Code", value = Prefs.accessCode)
+                IosRow("Create New Code", titleColor = c.tint, onClick = { Prefs.regenerateAccessCode(); UiPrefs.changed() })
+            }
+            IosRow("Port", icon = Glyph.globe, iconColor = c.gray, showDivider = false, trailing = {
+                BasicTextField(
+                    value = portText,
+                    onValueChange = { t ->
+                        portText = t.filter { it.isDigit() }.take(5)
+                        portText.toIntOrNull()?.takeIf { it in 1024..65535 }?.let { Prefs.port = it }
+                    },
+                    singleLine = true,
+                    textStyle = IosType.body.copy(color = c.secondary, textAlign = TextAlign.End),
+                    cursorBrush = SolidColor(c.tint),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.width(80.dp),
+                )
+            })
+        }
 
-                SectionCard(title = "Permissions") {
-                    PermissionRow("Screen capture", "Asked each time you start (Android requirement)", true, null)
-                    PermissionRow(
-                        "Remote control (Accessibility)",
-                        when {
-                            rcConnected -> "On"
-                            env.remoteControlEnabled -> "Enabled, connecting…"
-                            else -> "Off – iPad can only watch"
-                        },
-                        rcConnected,
-                    ) { showRemoteHelp = true }
-                    PermissionRow(
-                        "Keyboard input",
-                        if (Build.VERSION.SDK_INT >= 33) "Built-in (Android 13+)" else "Basic (text fields only)",
-                        rcConnected,
-                        null,
-                    )
-                    PermissionRow("Notifications", if (env.notificationsAllowed) "Allowed" else "Off – stream still works", env.notificationsAllowed) {
-                        SystemActions.openNotificationSettings(ctx)
-                    }
-                    PermissionRow(
-                        "Battery: unrestricted",
-                        if (env.batteryUnrestricted) "Yes" else "Recommended – stops Samsung from ending the stream",
-                        env.batteryUnrestricted,
-                    ) { SystemActions.requestIgnoreBatteryOptimizations(ctx) }
-                    PermissionRow("Modify system settings", if (env.canWriteSettings) "Allowed" else "Only for orientation lock", env.canWriteSettings) {
-                        SystemActions.openWriteSettings(ctx)
-                    }
-                }
+        IosSection(header = "Permissions") {
+            IosRow("Screen Capture", value = "Asked at start", icon = Glyph.film, iconColor = c.tint)
+            IosRow(
+                "Remote Control",
+                icon = Glyph.touch,
+                iconColor = if (rc) c.blue else c.gray,
+                value = when { rc -> "On"; env.remoteControlEnabled -> "Starting…"; else -> "Off" },
+                chevron = true,
+                onClick = onOpenRemote,
+            )
+            IosRow(
+                "Notifications",
+                icon = Glyph.bell,
+                iconColor = c.red,
+                value = if (env.notificationsAllowed) "On" else "Off",
+                chevron = !env.notificationsAllowed,
+                onClick = { SystemActions.openNotificationSettings(ctx) },
+            )
+            IosRow(
+                "Battery",
+                icon = Glyph.battery,
+                iconColor = c.green,
+                value = if (env.batteryUnrestricted) "Unrestricted" else "Optimised",
+                subtitle = if (env.batteryUnrestricted) null else "Set to Unrestricted so One UI doesn't stop the stream",
+                chevron = !env.batteryUnrestricted,
+                onClick = { SystemActions.requestIgnoreBatteryOptimizations(ctx) },
+            )
+            IosRow(
+                "Modify System Settings",
+                icon = Glyph.rotate,
+                iconColor = c.blue,
+                value = if (env.canWriteSettings) "Allowed" else "Off",
+                subtitle = "Only needed for rotation",
+                chevron = !env.canWriteSettings,
+                showDivider = false,
+                onClick = { SystemActions.openWriteSettings(ctx) },
+            )
+        }
 
-                SectionCard(title = "Diagnostics") {
-                    InfoRow("Server", stream.status.name.lowercase().replaceFirstChar { it.uppercase() })
-                    InfoRow("Hotspot detected", if (env.hotspotDetected) "Yes" else "No")
-                    if (env.lan.isEmpty()) {
-                        InfoRow("Local addresses", "None found")
-                    } else {
-                        env.lan.forEach { a ->
-                            val kind = when (a.kind) {
-                                LanKind.HOTSPOT -> "Hotspot"
-                                LanKind.WIFI -> "Wi-Fi"
-                                LanKind.USB -> "USB"
-                                LanKind.OTHER -> "Other"
-                            }
-                            InfoRow("$kind (${a.iface})", a.ip)
-                        }
-                    }
-                    InfoRow("Connected browsers", "${stream.clients} (${stream.videoClients} video, ${stream.compatClients} compatible)")
-                    if (stream.status == ServerStatus.RUNNING) {
-                        InfoRow("Capture size", "${stream.width} × ${stream.height}")
-                        InfoRow("Measured frame rate", "${stream.fps} fps")
-                        InfoRow("Measured bitrate", "${stream.bitrateKbps} kbps")
-                        stream.encoder?.let { InfoRow("Encoder", it) }
-                    }
-                    stream.error?.let { InfoRow("Last error", it) }
-                    InfoRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}")
-                    InfoRow("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-                    InfoRow("App version", BuildConfig.VERSION_NAME)
-                    HorizontalDivider()
-                    Text(
-                        "Self-test: while streaming, “Open on this phone” loads the page in this phone's browser to check the server works.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FilledTonalButton(
-                        onClick = { stream.url?.let { SystemActions.openInBrowser(ctx, it.replace(Regex("//[^:/]+"), "//127.0.0.1")) } },
-                        enabled = stream.status == ServerStatus.RUNNING,
-                    ) { Text("Open on this phone") }
+        IosSection(header = "Diagnostics") {
+            IosRow("Server", value = stream.status.name.lowercase().replaceFirstChar { it.uppercase() })
+            IosRow("Hotspot Detected", value = if (env.hotspotDetected) "Yes" else "No")
+            if (env.lan.isEmpty()) {
+                IosRow("Local Addresses", value = "None")
+            } else {
+                env.lan.forEach { a ->
+                    val kind = when (a.kind) { LanKind.HOTSPOT -> "Hotspot"; LanKind.WIFI -> "Wi‑Fi"; LanKind.USB -> "USB"; LanKind.OTHER -> "Other" }
+                    IosRow("$kind (${a.iface})", value = a.ip)
                 }
+            }
+            IosRow("Browsers", value = "${stream.clients}")
+            if (stream.status == ServerStatus.RUNNING) {
+                IosRow("Capture Size", value = "${stream.width} × ${stream.height}")
+                IosRow("Frame Rate", value = "${stream.fps} of ${stream.targetFps} fps")
+                IosRow("Data Rate", value = "${stream.bitrateKbps} kbps")
+                stream.encoder?.let { IosRow("Encoder", value = it) }
+                stream.url?.let { url ->
+                    IosRow(
+                        "Open Page on This Phone",
+                        titleColor = c.tint,
+                        subtitle = "Checks that the server answers",
+                        onClick = { SystemActions.openInBrowser(ctx, url.replace(Regex("//[^:/]+"), "//127.0.0.1")) },
+                    )
+                }
+            }
+            stream.error?.let { IosRow("Last Error", subtitle = it) }
+            IosRow("Device", value = "${Build.MANUFACTURER} ${Build.MODEL}")
+            IosRow("Android", value = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            IosRow("Version", value = BuildConfig.VERSION_NAME, showDivider = false)
+        }
+    }
+}
 
-                SectionCard(title = "About battery") {
-                    Text(
-                        "Streaming uses the phone's hardware video encoder, which is efficient, but the screen staying on " +
-                            "and the hotspot radio use power. Lower the resolution or frame rate for longer sessions, and " +
-                            "set ScreenBridge's battery usage to “Unrestricted” so One UI doesn't stop it in the background.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(24.dp))
+@Composable
+private fun PickerRow(key: String, icon: androidx.compose.ui.graphics.vector.ImageVector, color: androidx.compose.ui.graphics.Color, divider: Boolean = true) {
+    val p = Pickers.getValue(key)
+    @Suppress("UNUSED_VARIABLE") val v = UiPrefs.version
+    val nav = LocalNav.current
+    IosRow(p.title, icon = icon, iconColor = color, value = p.label(), chevron = true, showDivider = divider, onClick = { nav.push("pick:$key") })
+}
+
+@Composable
+fun PickerScreen(key: String, backLabel: String, onBack: () -> Unit) {
+    val c = LocalIos.current
+    val p = Pickers.getValue(key)
+    @Suppress("UNUSED_VARIABLE") val v = UiPrefs.version
+    IosPage(title = p.title, backLabel = backLabel, onBack = onBack, largeTitle = false) {
+        IosSection(footer = p.footer, modifier = Modifier.padding(top = 20.dp)) {
+            p.options.forEachIndexed { i, (value, label) ->
+                IosRow(
+                    label,
+                    showDivider = i < p.options.lastIndex,
+                    onClick = { p.set(value); UiPrefs.changed(); onBack() },
+                    trailing = {
+                        if (p.get() == value) GlyphIcon(Glyph.check, c.tint, Modifier.width(22.dp))
+                    },
+                )
             }
         }
     }
-
-    if (showRemoteHelp) RemoteControlHelpDialog(onDismiss = { showRemoteHelp = false })
 }
 
 @Composable
-private fun Label(title: String, hint: String) {
-    Column {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun <T> Choice(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        options.forEachIndexed { i, (value, label) ->
-            SegmentedButton(
-                selected = value == selected,
-                onClick = { onSelect(value) },
-                shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
-            ) { Text(label) }
+fun RemoteControlScreen(backLabel: String, onBack: () -> Unit) {
+    val c = LocalIos.current
+    val ctx = LocalContext.current
+    val rc by AppState.remoteControlConnected.collectAsStateWithLifecycle()
+    val env by rememberEnv()
+    IosPage(title = "Remote Control", backLabel = backLabel, onBack = onBack) {
+        IosSection(
+            footer = "Lets the iPad tap, swipe, type and press Back, Home and Recents. ScreenBridge only performs what you send from the connected iPad, and does nothing while streaming is stopped.",
+        ) {
+            IosRow(
+                "Status",
+                icon = Glyph.touch,
+                iconColor = if (rc) c.blue else c.gray,
+                value = when { rc -> "On"; env.remoteControlEnabled -> "Starting…"; else -> "Off" },
+                showDivider = false,
+                trailing = { StatusDot(if (rc) c.green else c.orange) },
+            )
         }
-    }
-}
-
-@Composable
-private fun ToggleRow(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!rc) {
+            IosSection(header = "Turn it on") {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("1.  Tap Open Accessibility below.", style = IosType.body, color = c.label)
+                    Text("2.  Choose Installed apps › ScreenBridge remote control and switch it on.", style = IosType.body, color = c.label)
+                    Text(
+                        "3.  If the switch is greyed out or says “Restricted setting”: tap Open App Info, then ⋮ (top right) › Allow restricted settings, and repeat step 2.",
+                        style = IosType.body,
+                        color = c.label,
+                    )
+                }
+            }
+            IosSection {
+                IosRow("Open Accessibility", titleColor = c.tint, onClick = { SystemActions.openRemoteControlSettings(ctx) })
+                IosRow("Open App Info", titleColor = c.tint, showDivider = false, onClick = { SystemActions.openAppInfo(ctx) })
+            }
         }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-private fun PermissionRow(title: String, status: String, ok: Boolean, onFix: (() -> Unit)?) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        StatusDot(if (ok) Brand.Good else Brand.Warn)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        IosSection(
+            header = "Keyboard",
+            footer = if (Build.VERSION.SDK_INT >= 33) "Typing on the iPad goes straight into the focused text field on the phone." else "Basic typing into text fields.",
+        ) {
+            IosRow("Typing from iPad", icon = Glyph.keyboard, iconColor = c.gray, value = if (rc) "Ready" else "Needs Remote Control", showDivider = false)
         }
-        if (onFix != null && !ok) TextButton(onClick = onFix) { Text("Fix") }
     }
 }

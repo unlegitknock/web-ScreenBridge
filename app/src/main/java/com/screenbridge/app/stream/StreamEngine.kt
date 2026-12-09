@@ -5,6 +5,7 @@ import android.media.projection.MediaProjection
 import android.os.Build
 import android.provider.Settings
 import com.screenbridge.app.core.AppState
+import com.screenbridge.app.core.OrientationLock
 import com.screenbridge.app.core.Prefs
 import com.screenbridge.app.core.ServerStatus
 import com.screenbridge.app.input.RemoteControlService
@@ -23,6 +24,7 @@ import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RTCStatsCollectorCallback
+import org.webrtc.RtpParameters
 import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
@@ -64,10 +66,19 @@ class StreamEngine(
     private val onFatal: (String) -> Unit,
 ) : LocalServer.Handler, ScreenCapturer.Listener {
 
-    private val resolution = Prefs.resolution
-    private val fps = Prefs.fps
-    private val bitrateMbps = Prefs.bitrateMbps
+    // Phone-side settings: 0 / "ipad" = the iPad may choose.
+    private val fixedRes = Prefs.resolution
+    private val fixedFps = Prefs.fps
+    private val fixedMbps = Prefs.bitrateMbps
+    private val fixedPriority = Prefs.priority
+    private val orientationPref = Prefs.orientation
     private val codec = Prefs.codec
+
+    // Current targets (shared by all viewers – there is one capture).
+    @Volatile private var resolution = if (fixedRes > 0) fixedRes else Prefs.DEFAULT_RES
+    @Volatile private var fps = if (fixedFps > 0) fixedFps else Prefs.DEFAULT_FPS
+    @Volatile private var bitrateMbps = if (fixedMbps > 0) fixedMbps else Prefs.DEFAULT_MBPS
+    @Volatile private var priority = if (fixedPriority != "ipad") fixedPriority else "smooth"
     private val port = Prefs.port
     private val requireCode = Prefs.requireCode
     private val accessCode = Prefs.accessCode
@@ -136,7 +147,7 @@ class StreamEngine(
         helper = h
         val src = f.createVideoSource(true)
         source = src
-        val js = JpegStreamer({ sessions.values }, minOf(fps, 20))
+        val js = JpegStreamer({ sessions.values }, { fps })
         jpeg = js
         val cap = ScreenCapturer(context, projection, this)
         capturer = cap
@@ -163,6 +174,8 @@ class StreamEngine(
             put("input", RemoteControlService.instance != null)
             put("touch", touchMode)
             put("codec", codec)
+            put("limits", limitsJson())
+            put("quality", qualityJson())
         }.toString())
         publish()
     }
@@ -183,6 +196,8 @@ class StreamEngine(
             }
             "ack" -> s.awaitingAckSince = 0L
             "refresh" -> capturer?.requestRefresh()
+            "quality" -> applyQuality(msg)
+            "orient" -> applyOrientation(conn, msg.optString("mode"))
             "ping" -> conn.sendText("{\"t\":\"pong\",\"ts\":${msg.optLong("ts")}}")
             in INPUT_TYPES -> {
                 val svc = RemoteControlService.instance
@@ -285,6 +300,13 @@ class StreamEngine(
                 enc.minBitrateBps = minOf(bitrateMbps * 1_000_000 / 6, 1_000_000)
                 enc.maxFramerate = fps
             }
+            // Screen content defaults to "keep resolution", which lets WebRTC drop to ~30 fps or
+            // lower whenever the encoder is busy. "Smooth" keeps the frame rate instead.
+            params.degradationPreference = if (priority == "sharp") {
+                RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+            } else {
+                RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+            }
             sender.setParameters(params)
         } catch (_: Exception) {
         }
@@ -349,6 +371,57 @@ class StreamEngine(
 
     private fun allowedIps(s: ClientSession): Set<String> =
         lan.map { it.ip }.toSet() + s.conn.localAddress
+
+    // ---------------------------------------------------------------- quality & orientation
+
+    private fun limitsJson() = JSONObject().apply {
+        put("res", if (fixedRes > 0) fixedRes else JSONObject.NULL)
+        put("fps", if (fixedFps > 0) fixedFps else JSONObject.NULL)
+        put("mbps", if (fixedMbps > 0) fixedMbps else JSONObject.NULL)
+        put("priority", if (fixedPriority != "ipad") fixedPriority else JSONObject.NULL)
+        put("maxMbps", Prefs.MAX_MBPS)
+        put("orient", orientationPref)
+        put("canRotate", orientationPref == "ipad" && OrientationLock.canWrite(context))
+    }
+
+    private fun qualityJson() = JSONObject().apply {
+        put("res", resolution)
+        put("fps", fps)
+        put("mbps", bitrateMbps)
+        put("priority", priority)
+    }
+
+    /** {"t":"quality","res":720,"fps":60,"mbps":8,"priority":"smooth"} – values the phone fixed are ignored. */
+    private fun applyQuality(msg: JSONObject) {
+        if (fixedRes == 0 && msg.has("res")) {
+            resolution = msg.optInt("res", resolution).let { r -> listOf(480, 720, 1080).minByOrNull { kotlin.math.abs(it - r) } ?: 720 }
+        }
+        if (fixedFps == 0 && msg.has("fps")) fps = msg.optInt("fps", fps).coerceIn(15, 60)
+        if (fixedMbps == 0 && msg.has("mbps")) bitrateMbps = msg.optInt("mbps", bitrateMbps).coerceIn(1, Prefs.MAX_MBPS)
+        if (fixedPriority == "ipad" && msg.has("priority")) priority = if (msg.optString("priority") == "sharp") "sharp" else "smooth"
+        capturer?.setTarget(resolution, fps)
+        sessions.values.forEach { applyEncoding(it) }
+        broadcast(JSONObject().put("t", "quality").put("quality", qualityJson()).toString())
+        publish()
+    }
+
+    /** {"t":"orient","mode":"portrait"|"landscape"|"auto"} – rotate the phone if allowed. */
+    private fun applyOrientation(conn: WebSocketConnection, mode: String) {
+        val reply = JSONObject().put("t", "orient").put("mode", mode)
+        when {
+            orientationPref != "ipad" -> reply.put("ok", false).put("reason", "fixed")
+            !OrientationLock.apply(context, mode) -> reply.put("ok", false).put("reason", "permission")
+            else -> reply.put("ok", true)
+        }
+        conn.sendText(reply.toString())
+    }
+
+    /** Public, unauthenticated info for the iPad's start screen (no screen content, no settings). */
+    override fun infoJson(): String = JSONObject().apply {
+        put("device", deviceName())
+        put("codeRequired", requireCode)
+        put("streaming", !stopped)
+    }.toString()
 
     // ---------------------------------------------------------------- JPEG compatibility
 
@@ -422,6 +495,9 @@ class StreamEngine(
                 fps = measuredFps ?: st.fps,
                 bitrateKbps = if (measuredFps != null) rtcKbps + jpegKbps else st.bitrateKbps,
                 encoder = encoder ?: st.encoder,
+                targetRes = resolution,
+                targetFps = fps,
+                targetMbps = bitrateMbps,
                 error = null,
             )
         }

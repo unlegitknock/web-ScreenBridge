@@ -92,7 +92,8 @@ class StreamingService : Service() {
         engine = e
 
         acquireWakeLock()
-        OrientationLock.apply(this, Prefs.orientation)
+        // A fixed phone-side orientation is applied now; "ipad" waits for the iPad to ask.
+        Prefs.orientation.takeIf { it == "portrait" || it == "landscape" }?.let { OrientationLock.apply(this, it) }
         if (Prefs.keepAwake) RemoteControlService.instance?.setKeepAwake(true)
     }
 

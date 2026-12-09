@@ -1,58 +1,271 @@
-/* ScreenBridge web client – runs in Safari on the iPad, served by the phone itself. */
+/* ScreenBridge for iPad – served by the phone itself. Home menu → player. */
 (() => {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
-  const app = $('app'), stage = $('stage'), video = $('video'), img = $('jpeg'), touch = $('touch');
+  const home = $('home'), player = $('player'), grid = $('playerGrid');
+  const stage = $('stage'), video = $('video'), img = $('jpeg'), touch = $('touch');
   const overlay = $('overlay'), ovTitle = $('ovTitle'), ovText = $('ovText'), ovBtn = $('ovBtn'), spinner = $('spinner');
-  const codeForm = $('codeForm'), codeInput = $('codeInput');
-  const pill = $('statusPill'), statusText = $('statusText'), banner = $('banner'), statsBox = $('stats');
-  const menu = $('menu'), toastEl = $('toast'), kbd = $('kbd');
+  const banner = $('banner'), statsBox = $('stats'), toastEl = $('toast'), kbd = $('kbd'), dock = $('dock');
+  const codeInput = $('codeInput'), codeTiles = $('codeTiles');
 
-  // ------------------------------------------------------------------ persistent prefs
+  // ================================================================== settings
   const store = {
-    get(k, d) { try { const v = localStorage.getItem('sb.' + k); return v === null ? d : v; } catch (_) { return d; } },
-    set(k, v) { try { localStorage.setItem('sb.' + k, v); } catch (_) { /* private mode */ } },
+    get(k, d) { try { const v = localStorage.getItem('sb.' + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem('sb.' + k, JSON.stringify(v)); } catch (_) { /* private browsing */ } },
   };
 
+  // Each setting: shown on the home screen and in the in-player sheet.
+  // `lock` names the phone-side limit that can fix the value.
+  const SCHEMA = [
+    {
+      title: 'Display',
+      footer: 'Rotating the phone needs “Modify system settings” allowed in the ScreenBridge app.',
+      items: [
+        { key: 'orient', type: 'seg', label: 'Phone rotation', lock: 'orient', def: 'auto',
+          options: [['auto', 'Follow phone'], ['portrait', 'Always portrait'], ['landscape', 'Always landscape']] },
+        { key: 'nav', type: 'toggle', label: 'Show navigation buttons', hint: 'Back, Home and Recents beside the screen', def: true },
+        { key: 'fsOnConnect', type: 'toggle', label: 'Full screen on connect', def: true },
+        { key: 'autoReconnect', type: 'toggle', label: 'Auto-reconnect', hint: 'Keeps trying if the connection drops', def: true },
+      ],
+    },
+    {
+      title: 'Video',
+      footer: 'Values the phone has fixed are locked here. Change them in the ScreenBridge app.',
+      items: [
+        { key: 'res', type: 'seg', label: 'Resolution', lock: 'res', def: 1080, options: [[480, '480p'], [720, '720p'], [1080, '1080p']] },
+        { key: 'fps', type: 'seg', label: 'Frame rate', lock: 'fps', def: 60, options: [[30, '30 fps'], [60, '60 fps']] },
+        { key: 'mbps', type: 'seg', label: 'Maximum data rate', lock: 'mbps', def: 12, options: [[4, '4 Mbps'], [8, '8 Mbps'], [12, '12 Mbps'], [20, '20 Mbps']] },
+        { key: 'priority', type: 'seg', label: 'When the connection is busy', lock: 'priority', def: 'smooth',
+          options: [['smooth', 'Keep it smooth'], ['sharp', 'Keep it sharp']] },
+        { key: 'video', type: 'seg', label: 'Video mode', hint: 'Compatible works everywhere but is less smooth', def: 'auto',
+          options: [['auto', 'Automatic'], ['webrtc', 'Smooth'], ['jpeg', 'Compatible']] },
+      ],
+    },
+    {
+      title: 'Touch',
+      items: [
+        { key: 'touch', type: 'seg', label: 'Touch mode', hint: 'Compatible sends each gesture when you lift your finger', def: 'live',
+          options: [['live', 'Live'], ['compat', 'Compatible']] },
+        { key: 'stats', type: 'toggle', label: 'Show stream stats', def: false },
+      ],
+    },
+  ];
+  const DEFAULTS = {};
+  SCHEMA.forEach((s) => s.items.forEach((i) => { DEFAULTS[i.key] = i.def; }));
+  const S = {};
+  Object.keys(DEFAULTS).forEach((k) => { S[k] = store.get('s.' + k, DEFAULTS[k]); });
+
+  let limits = store.get('limits', null);  // last limits the phone reported
+
+  function lockText(item) {
+    if (!limits || !item.lock) return null;
+    if (item.lock === 'orient') {
+      if (limits.orient === 'portrait') return 'Set to portrait on phone';
+      if (limits.orient === 'landscape') return 'Set to landscape on phone';
+      if (limits.orient === 'none') return 'Rotation is off on phone';
+      if (limits.canRotate === false) return 'Allow “Modify system settings” on phone';
+      return null;
+    }
+    const v = limits[item.lock];
+    if (v === null || v === undefined) return null;
+    const opt = item.options.find((o) => o[0] === v);
+    return 'Set on phone: ' + (opt ? opt[1] : v);
+  }
+
+  const LOCK_SVG = '<svg viewBox="0 0 24 24"><path d="M7.5 11V8a4.5 4.5 0 0 1 9 0v3M6.5 11h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z"/></svg>';
+
+  function renderSettings(container) {
+    container.innerHTML = '';
+    SCHEMA.forEach((section) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'group-wrap';
+      wrap.innerHTML = '<div class="group-header"></div><div class="group"></div>';
+      wrap.querySelector('.group-header').textContent = section.title;
+      const group = wrap.querySelector('.group');
+      section.items.forEach((item) => {
+        const row = document.createElement('div');
+        const locked = lockText(item);
+        if (item.type === 'toggle') {
+          row.className = 'row';
+          row.innerHTML = '<div class="row-title"></div><label class="switch"><input type="checkbox"><span></span></label>';
+          row.querySelector('.row-title').textContent = item.label;
+          if (item.hint) { const sm = document.createElement('small'); sm.textContent = item.hint; row.querySelector('.row-title').appendChild(sm); }
+          const input = row.querySelector('input');
+          input.checked = !!S[item.key];
+          input.setAttribute('aria-label', item.label);
+          input.addEventListener('change', () => setSetting(item.key, input.checked));
+        } else {
+          row.className = 'row stack' + (locked ? ' locked' : '');
+          row.innerHTML = '<div class="row-title"></div><div class="seg" role="radiogroup"></div>';
+          const title = row.querySelector('.row-title');
+          title.textContent = item.label;
+          if (locked) {
+            const note = document.createElement('small');
+            note.className = 'lock-note';
+            note.innerHTML = LOCK_SVG;
+            note.appendChild(document.createTextNode(locked));
+            title.appendChild(note);
+          } else if (item.hint) {
+            const sm = document.createElement('small'); sm.textContent = item.hint; title.appendChild(sm);
+          }
+          const seg = row.querySelector('.seg');
+          if (locked) seg.classList.add('disabled');
+          const current = locked && limits && item.lock !== 'orient' && limits[item.lock] !== null ? limits[item.lock] : S[item.key];
+          item.options.forEach(([value, label]) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = label;
+            b.setAttribute('role', 'radio');
+            b.setAttribute('aria-checked', String(value === current));
+            if (value === current) b.classList.add('on');
+            b.addEventListener('click', () => setSetting(item.key, value));
+            seg.appendChild(b);
+          });
+        }
+        group.appendChild(row);
+      });
+      wrap.appendChild(group);
+      if (section.footer) {
+        const f = document.createElement('p'); f.className = 'footnote'; f.style.padding = '0 16px'; f.textContent = section.footer;
+        wrap.appendChild(f);
+      }
+      container.appendChild(wrap);
+    });
+  }
+
+  function renderAllSettings() {
+    renderSettings($('homeSettings'));
+    if (!$('sheetBackdrop').hidden) renderSettings($('sheetSettings'));
+  }
+
+  function setSetting(key, value) {
+    S[key] = value;
+    store.set('s.' + key, value);
+    renderAllSettings();
+    if (['res', 'fps', 'mbps', 'priority'].includes(key)) sendQuality();
+    if (key === 'orient') sendOrient(value);
+    if (key === 'video' && state.connected) startVideo(value === 'jpeg' ? 'jpeg' : 'webrtc');
+    if (key === 'nav') layout();
+    if (key === 'stats') statsBox.hidden = !value;
+  }
+
+  // ================================================================== state
   const params = new URLSearchParams(location.search);
   let accessCode = params.get('k') || store.get('code', '');
   if (params.get('k')) store.set('code', params.get('k'));
 
   const state = {
-    ws: null,
-    pc: null,
-    mode: 'none',              // 'webrtc' | 'jpeg' currently in use
-    videoPref: store.get('video', 'auto'),   // auto | webrtc | jpeg
-    touchMode: store.get('touch', ''),        // '' = use phone's default
-    phoneTouchDefault: 'live',
-    inputAvailable: true,
-    screenW: 0, screenH: 0,
-    connected: false,
-    gotFrame: false,
-    bye: false,
-    retryTimer: null,
-    retryDelay: 1000,
-    rtcTimer: null,
-    lastJpegUrl: null,
-    showStats: false,
-    jpegFrames: 0,
+    ws: null, pc: null, mode: 'none', inPlayer: false, connected: false, gotFrame: false, bye: false,
+    retryTimer: null, retryDelay: 1000, rtcTimer: null, lastJpegUrl: null, jpegFrames: 0,
+    inputAvailable: true, screenW: 0, screenH: 0, codeRequired: true, quality: null,
   };
 
-  // ------------------------------------------------------------------ UI helpers
-  function setPill(text, cls) {
-    statusText.textContent = text;
-    pill.classList.remove('good', 'bad');
-    if (cls) pill.classList.add(cls);
+  // ================================================================== home screen
+  function renderCode() {
+    const spans = codeTiles.querySelectorAll('span');
+    spans.forEach((s, i) => {
+      s.textContent = accessCode[i] || '';
+      s.classList.toggle('active', document.activeElement === codeInput && i === Math.min(accessCode.length, 5));
+    });
+  }
+  codeInput.value = accessCode;
+  codeInput.addEventListener('input', () => {
+    accessCode = codeInput.value.replace(/\D/g, '').slice(0, 6);
+    codeInput.value = accessCode;
+    $('codeError').hidden = true;
+    renderCode();
+    if (accessCode.length === 6) codeInput.blur();
+  });
+  codeInput.addEventListener('focus', renderCode);
+  codeInput.addEventListener('blur', renderCode);
+  renderCode();
+
+  let infoTimer = null;
+  async function pollInfo() {
+    clearTimeout(infoTimer);
+    if (state.inPlayer) return;
+    try {
+      const r = await fetch('/info.json', { cache: 'no-store' });
+      const info = await r.json();
+      $('homeDevice').textContent = info.device || 'Your phone';
+      state.codeRequired = info.codeRequired !== false;
+      $('codeBlock').hidden = !state.codeRequired;
+      setHomeStatus(info.streaming ? 'Ready to connect' : 'Not streaming – tap Start in the app', info.streaming ? 'ok' : '');
+    } catch (_) {
+      setHomeStatus("Can't reach the phone – check the hotspot and that streaming is on", 'bad');
+    }
+    infoTimer = setTimeout(pollInfo, 3000);
+  }
+  function setHomeStatus(text, cls) {
+    $('homeStatusText').textContent = text;
+    const dot = document.querySelector('#homeStatus .dot');
+    dot.className = 'dot' + (cls ? ' ' + cls : '');
+  }
+  function homeMessage(text) {
+    const m = $('homeMessage');
+    m.textContent = text || '';
+    m.hidden = !text;
   }
 
+  $('connectBtn').addEventListener('click', () => {
+    if (state.codeRequired && accessCode.length !== 6) {
+      codeTiles.classList.remove('shake'); void codeTiles.offsetWidth; codeTiles.classList.add('shake');
+      codeInput.focus();
+      return;
+    }
+    store.set('code', accessCode);
+    try { history.replaceState(null, '', location.pathname + (accessCode ? '?k=' + accessCode : '')); } catch (_) {}
+    if (S.fsOnConnect) enterFullscreen();
+    openPlayer();
+  });
+
+  function showHome(message) {
+    state.inPlayer = false;
+    disconnect();
+    exitFullscreen();
+    player.hidden = true;
+    home.hidden = false;
+    homeMessage(message);
+    renderAllSettings();
+    pollInfo();
+  }
+
+  function openPlayer() {
+    homeMessage('');
+    state.inPlayer = true;
+    state.gotFrame = false;
+    home.hidden = true;
+    player.hidden = false;
+    statsBox.hidden = !S.stats;
+    layout();
+    openDock(true);
+    connect();
+  }
+
+  // ================================================================== fullscreen
+  function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function enterFullscreen() {
+    const el = document.documentElement;
+    const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!fn) return false;
+    try { const p = fn.call(el); if (p && p.catch) p.catch(() => {}); } catch (_) { return false; }
+    return true;
+  }
+  function exitFullscreen() {
+    if (!isFullscreen()) return;
+    const fn = document.exitFullscreen || document.webkitExitFullscreen;
+    try { const p = fn && fn.call(document); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+  }
+
+  // ================================================================== player helpers
   function showOverlay(title, text, opts = {}) {
     ovTitle.textContent = title;
     ovText.textContent = text || '';
+    ovText.hidden = !text;
     spinner.classList.toggle('off', !opts.spin);
     ovBtn.hidden = !opts.button;
     if (opts.button) ovBtn.textContent = opts.button;
-    codeForm.hidden = !opts.code;
     overlay.classList.remove('hidden');
   }
   function hideOverlay() { overlay.classList.add('hidden'); }
@@ -67,7 +280,7 @@
 
   function updateBanner() {
     if (state.connected && !state.inputAvailable) {
-      banner.textContent = 'View only – turn on “Remote control” in the ScreenBridge app to use touch and keyboard.';
+      banner.textContent = 'View only – switch on Remote Control in the ScreenBridge app to use touch and keyboard.';
       banner.hidden = false;
     } else {
       banner.hidden = true;
@@ -75,24 +288,26 @@
   }
 
   function layout() {
-    // Put Android buttons at the side when the iPad is wider than the phone picture needs.
     const portraitPhone = (state.screenH || 16) >= (state.screenW || 9);
     const landscapeView = window.innerWidth > window.innerHeight;
-    app.classList.toggle('nav-side', landscapeView && portraitPhone);
-    app.classList.toggle('nav-bottom', !(landscapeView && portraitPhone));
+    grid.classList.toggle('no-nav', !S.nav);
+    grid.classList.toggle('nav-side', S.nav && landscapeView && portraitPhone);
+    grid.classList.toggle('nav-bottom', S.nav && !(landscapeView && portraitPhone));
   }
   window.addEventListener('resize', layout);
-  window.addEventListener('orientationchange', () => setTimeout(layout, 200));
 
-  function touchMode() { return state.touchMode || state.phoneTouchDefault || 'live'; }
-
-  function refreshMenu() {
-    document.querySelectorAll('.seg[data-setting="video"] button').forEach((b) => b.classList.toggle('on', b.dataset.value === state.videoPref));
-    document.querySelectorAll('.seg[data-setting="touch"] button').forEach((b) => b.classList.toggle('on', b.dataset.value === touchMode()));
-    $('statsBtn').textContent = state.showStats ? 'Hide stats' : 'Show stats';
+  // Dock: open on connect, tuck away after a few seconds of no use.
+  let dockTimer = null;
+  function openDock(autoHide) {
+    dock.classList.add('open');
+    clearTimeout(dockTimer);
+    if (autoHide) dockTimer = setTimeout(() => dock.classList.remove('open'), 4000);
   }
+  $('dockHandle').addEventListener('click', () => openDock(true));
+  $('dkCollapse').addEventListener('click', () => { clearTimeout(dockTimer); dock.classList.remove('open'); });
+  $('dockBar').addEventListener('pointerdown', () => openDock(true));
 
-  // ------------------------------------------------------------------ connection
+  // ================================================================== connection
   function send(obj) {
     const ws = state.ws;
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
@@ -104,20 +319,15 @@
     if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch (_) {} }
     state.connected = false;
     state.bye = false;
-    setPill('Connecting…');
-    if (!state.gotFrame) showOverlay('Connecting to your phone…', "Make sure this iPad is connected to the phone's hotspot.", { spin: true });
+    if (!state.gotFrame) showOverlay('Connecting…', '', { spin: true });
 
     const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws' + (accessCode ? '?k=' + encodeURIComponent(accessCode) : '');
     let ws;
-    try { ws = new WebSocket(url); } catch (_) { scheduleRetry(); return; }
+    try { ws = new WebSocket(url); } catch (_) { onDropped(); return; }
     ws.binaryType = 'arraybuffer';
     state.ws = ws;
 
-    ws.onopen = () => {
-      state.connected = true;
-      state.retryDelay = 1000;
-      setPill('Connected', 'good');
-    };
+    ws.onopen = () => { state.connected = true; state.retryDelay = 1000; };
     ws.onmessage = (ev) => {
       if (typeof ev.data !== 'string') { onJpeg(ev.data); return; }
       let msg; try { msg = JSON.parse(ev.data); } catch (_) { return; }
@@ -128,41 +338,57 @@
       state.connected = false;
       teardownMedia();
       updateBanner();
+      if (!state.inPlayer) return;
       if (ev.code === 4001) {
-        setPill('Code needed', 'bad');
-        showOverlay('Enter the access code', 'You can find the 6-digit code in the ScreenBridge app on your phone.', { code: true });
-        setTimeout(() => codeInput.focus(), 50);
+        store.set('code', '');
+        showHome('');
+        $('codeError').hidden = false;
+        codeTiles.classList.remove('shake'); void codeTiles.offsetWidth; codeTiles.classList.add('shake');
         return;
       }
-      if (state.bye) {
-        setPill('Stopped', 'bad');
-        showOverlay('Streaming stopped', 'Streaming was stopped on the phone. Tap Start in the app – this page reconnects automatically.', { button: 'Reconnect now' });
-      } else {
-        setPill('Reconnecting…', 'bad');
-        showOverlay('Connection lost', 'Trying to reconnect… Check that the iPad is still on the phone\'s hotspot and the phone screen is on.', { spin: true, button: 'Reconnect now' });
-      }
-      scheduleRetry();
+      onDropped();
     };
   }
 
-  function scheduleRetry() {
+  function onDropped() {
+    if (!state.inPlayer) return;
+    if (!S.autoReconnect) {
+      showHome(state.bye ? 'Streaming was stopped on the phone.' : 'The connection to the phone was lost.');
+      return;
+    }
+    if (state.bye) showOverlay('Streaming stopped', 'Tap Start in the ScreenBridge app – this page reconnects automatically.', { button: 'Try Again' });
+    else showOverlay('Reconnecting…', "Check that the iPad is still on the phone's hotspot.", { spin: true, button: 'Try Again' });
     clearTimeout(state.retryTimer);
     state.retryTimer = setTimeout(connect, state.retryDelay);
     state.retryDelay = Math.min(state.retryDelay * 1.6, 5000);
   }
 
+  function disconnect() {
+    clearTimeout(state.retryTimer);
+    teardownMedia();
+    if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch (_) {} state.ws = null; }
+    state.connected = false;
+  }
+
+  function sendQuality() {
+    send({ t: 'quality', res: S.res, fps: S.fps, mbps: S.mbps, priority: S.priority });
+  }
+  function sendOrient(mode) { send({ t: 'orient', mode }); }
+
   function onMessage(msg) {
     switch (msg.t) {
       case 'hello':
-        $('deviceName').textContent = msg.device || 'Android phone';
         document.title = (msg.device || 'Phone') + ' – ScreenBridge';
+        $('homeDevice').textContent = msg.device || 'Your phone';
         state.screenW = msg.w; state.screenH = msg.h;
         state.inputAvailable = !!msg.input;
-        state.phoneTouchDefault = msg.touch || 'live';
-        refreshMenu();
+        if (msg.limits) { limits = msg.limits; store.set('limits', limits); renderAllSettings(); }
+        state.quality = msg.quality || null;
         layout();
         updateBanner();
-        startVideo(state.videoPref === 'jpeg' ? 'jpeg' : 'webrtc');
+        sendQuality();
+        if (!limits || limits.orient === 'ipad') sendOrient(S.orient);
+        startVideo(S.video === 'jpeg' ? 'jpeg' : 'webrtc');
         break;
       case 'offer': onOffer(msg.sdp); break;
       case 'ice':
@@ -172,44 +398,39 @@
         break;
       case 'rtc':
         if (msg.state === 'failed' && state.mode === 'webrtc') fallbackToJpeg('Smooth video could not connect');
-        if (msg.state === 'disconnected' && state.mode === 'webrtc') setPill('Weak connection…', 'bad');
-        if (msg.state === 'connected' && state.mode === 'webrtc') setPill('Connected', 'good');
         break;
-      case 'screen':
-        state.screenW = msg.w; state.screenH = msg.h; layout();
+      case 'quality': state.quality = msg.quality; break;
+      case 'orient':
+        if (msg.ok === false && msg.reason === 'permission') toast('Allow “Modify system settings” for ScreenBridge on the phone to rotate it');
+        else if (msg.ok === false && msg.reason === 'fixed') toast('Rotation is set in the phone app');
         break;
-      case 'input':
-        state.inputAvailable = !!msg.available; updateBanner();
-        break;
-      case 'bye':
-        state.bye = true;
-        break;
-      case 'pong':
-        break;
+      case 'screen': state.screenW = msg.w; state.screenH = msg.h; layout(); break;
+      case 'input': state.inputAvailable = !!msg.available; updateBanner(); break;
+      case 'bye': state.bye = true; break;
     }
   }
 
-  // ------------------------------------------------------------------ video: WebRTC
+  // ================================================================== video: WebRTC
   function startVideo(mode) {
     teardownMedia();
     state.gotFrame = false;
     if (mode === 'jpeg') {
       state.mode = 'jpeg';
-      app.classList.add('jpeg');
+      player.classList.add('jpeg');
       send({ t: 'start', mode: 'jpeg' });
-      showOverlay('Starting compatibility video…', '', { spin: true });
+      showOverlay('Starting video…', '', { spin: true });
       return;
     }
     state.mode = 'webrtc';
-    app.classList.remove('jpeg');
+    player.classList.remove('jpeg');
     if (typeof RTCPeerConnection === 'undefined') { fallbackToJpeg('This browser has no WebRTC'); return; }
     send({ t: 'start', mode: 'webrtc' });
     showOverlay('Starting video…', '', { spin: true });
     clearTimeout(state.rtcTimer);
     state.rtcTimer = setTimeout(() => {
       if (state.mode === 'webrtc' && !state.gotFrame) {
-        if (state.videoPref === 'auto') fallbackToJpeg('Smooth video took too long');
-        else showOverlay('Waiting for video…', 'Smooth video is not connecting. Try “Compatible” in the ⋯ menu.', { spin: true, button: 'Use compatible mode' });
+        if (S.video === 'auto') fallbackToJpeg('Smooth video took too long');
+        else showOverlay('Waiting for video…', 'Smooth video is not connecting. Try Video mode › Compatible in Settings.', { spin: true });
       }
     }, 7000);
   }
@@ -234,14 +455,12 @@
         }
       };
       pc.onconnectionstatechange = () => {
-        if (pc !== state.pc) return;
-        if (pc.connectionState === 'failed') fallbackToJpeg('Smooth video lost its connection');
+        if (pc === state.pc && pc.connectionState === 'failed') fallbackToJpeg('Smooth video lost its connection');
       };
       await pc.setRemoteDescription({ type: 'offer', sdp });
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
+      await pc.setLocalDescription(await pc.createAnswer());
       send({ t: 'answer', sdp: pc.localDescription.sdp });
-    } catch (err) {
+    } catch (_) {
       fallbackToJpeg('Smooth video is not supported here');
     }
   }
@@ -254,20 +473,20 @@
     state.gotFrame = true;
     clearTimeout(state.rtcTimer);
     hideOverlay();
-    setPill(state.mode === 'jpeg' ? 'Connected · compatible' : 'Connected', 'good');
+    openDock(true);   // show the controls once there is a picture to look at
   }
 
   function fallbackToJpeg(reason) {
     if (state.mode === 'jpeg') return;
-    if (state.videoPref === 'webrtc') {
-      showOverlay('Smooth video unavailable', reason + '. Switch to compatibility mode in the ⋯ menu.', { button: 'Use compatible mode' });
+    if (S.video === 'webrtc') {
+      showOverlay('Smooth video unavailable', reason + '. Switch Video mode to Compatible in Settings.', {});
       return;
     }
-    toast('Using compatibility mode');
+    toast('Using compatible video');
     startVideo('jpeg');
   }
 
-  // ------------------------------------------------------------------ video: JPEG fallback
+  // ================================================================== video: JPEG fallback
   function onJpeg(buf) {
     if (state.mode !== 'jpeg') { send({ t: 'ack' }); return; }
     const url = URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' }));
@@ -290,7 +509,7 @@
     state.mode = 'none';
   }
 
-  // ------------------------------------------------------------------ touch → phone
+  // ================================================================== touch → phone
   function contentRect() {
     const r = stage.getBoundingClientRect();
     const vw = (state.mode === 'jpeg' ? img.naturalWidth : video.videoWidth) || state.screenW || 9;
@@ -299,7 +518,6 @@
     const w = vw * scale, h = vh * scale;
     return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
   }
-
   function norm(e, rect) {
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
@@ -307,7 +525,6 @@
   }
 
   const g = { id: null, rect: null, pts: [], t0: 0, pendingMove: null, raf: 0 };
-
   function flushMove() {
     g.raf = 0;
     if (g.pendingMove) { send({ t: 'move', x: g.pendingMove.x, y: g.pendingMove.y }); g.pendingMove = null; }
@@ -320,18 +537,16 @@
     const p = norm(e, rect);
     if (!p.inside) return;
     e.preventDefault();
-    closeMenu();
     g.id = e.pointerId; g.rect = rect; g.t0 = performance.now();
     try { touch.setPointerCapture(e.pointerId); } catch (_) {}
-    if (touchMode() === 'live') send({ t: 'down', x: p.x, y: p.y });
+    if (S.touch === 'live') send({ t: 'down', x: p.x, y: p.y });
     else g.pts = [[p.x, p.y, 0]];
   });
-
   touch.addEventListener('pointermove', (e) => {
     if (e.pointerId !== g.id) return;
     e.preventDefault();
     const p = norm(e, g.rect);
-    if (touchMode() === 'live') {
+    if (S.touch === 'live') {
       g.pendingMove = p;
       if (!g.raf) g.raf = requestAnimationFrame(flushMove);
     } else {
@@ -340,12 +555,11 @@
       if (t - last[2] >= 12) g.pts.push([p.x, p.y, t]);
     }
   });
-
   function endPointer(e) {
     if (e.pointerId !== g.id) return;
     e.preventDefault();
     const p = norm(e, g.rect);
-    if (touchMode() === 'live') {
+    if (S.touch === 'live') {
       if (g.raf) { cancelAnimationFrame(g.raf); flushMove(); }
       send({ t: 'up', x: p.x, y: p.y });
     } else {
@@ -360,7 +574,7 @@
   touch.addEventListener('pointerup', endPointer);
   touch.addEventListener('pointercancel', endPointer);
 
-  // Trackpad / mouse wheel → swipe
+  const clamp = (v) => Math.max(-0.6, Math.min(0.6, v));
   let wheelAcc = { dx: 0, dy: 0, timer: 0, x: 0.5, y: 0.5 };
   touch.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -375,164 +589,86 @@
       }, 90);
     }
   }, { passive: false });
-  const clamp = (v) => Math.max(-0.6, Math.min(0.6, v));
 
-  // Stop Safari from scrolling / zooming the page.
   document.addEventListener('touchmove', (e) => { if (e.target === touch || e.target === stage) e.preventDefault(); }, { passive: false });
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   document.addEventListener('dblclick', (e) => e.preventDefault());
   touch.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // ------------------------------------------------------------------ Android buttons
-  document.querySelectorAll('[data-nav]').forEach((b) => {
-    b.addEventListener('click', () => {
-      send({ t: 'nav', a: b.dataset.nav });
-      if (b.closest('#menu')) closeMenu();
-    });
-  });
+  // ================================================================== buttons
+  document.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => send({ t: 'nav', a: b.dataset.nav })));
 
-  // ------------------------------------------------------------------ keyboard
-  // A hidden textarea receives typing; it always holds two placeholder characters so that
-  // Backspace still produces an event when "empty".
+  $('dkRotate').addEventListener('click', () => {
+    if (limits && limits.orient !== 'ipad') { toast(limits.orient === 'none' ? 'Rotation is off in the phone app' : 'Rotation is set in the phone app'); return; }
+    const landscapeNow = state.screenW > state.screenH;
+    sendOrient(landscapeNow ? 'portrait' : 'landscape');
+  });
+  $('dkFullscreen').addEventListener('click', () => {
+    if (isFullscreen()) exitFullscreen();
+    else if (!enterFullscreen()) toast('Tip: Share › Add to Home Screen opens ScreenBridge full screen');
+  });
+  $('dkExit').addEventListener('click', () => showHome(''));
+  $('ovHome').addEventListener('click', () => showHome(''));
+  ovBtn.addEventListener('click', () => { state.retryDelay = 1000; connect(); });
+
+  // Settings sheet
+  $('dkSettings').addEventListener('click', () => {
+    renderSettings($('sheetSettings'));
+    $('sheetBackdrop').hidden = false;
+  });
+  function closeSheet() { $('sheetBackdrop').hidden = true; }
+  $('sheetDone').addEventListener('click', closeSheet);
+  $('sheetBackdrop').addEventListener('click', (e) => { if (e.target === $('sheetBackdrop')) closeSheet(); });
+
+  // ================================================================== keyboard
   const FILL = '​​';
-  function resetKbd() {
-    kbd.value = FILL;
-    try { kbd.setSelectionRange(FILL.length, FILL.length); } catch (_) {}
-  }
+  function resetKbd() { kbd.value = FILL; try { kbd.setSelectionRange(FILL.length, FILL.length); } catch (_) {} }
   resetKbd();
   let composing = false;
-
-  $('kbdBtn').addEventListener('click', () => {
+  $('dkKeyboard').addEventListener('click', () => {
     if (document.activeElement === kbd) { kbd.blur(); return; }
     resetKbd();
     kbd.focus();
   });
-  kbd.addEventListener('focus', () => $('kbdBtn').classList.add('on'));
-  kbd.addEventListener('blur', () => $('kbdBtn').classList.remove('on'));
-
+  kbd.addEventListener('focus', () => $('dkKeyboard').classList.add('on'));
+  kbd.addEventListener('blur', () => $('dkKeyboard').classList.remove('on'));
   kbd.addEventListener('beforeinput', (e) => {
     if (composing || e.inputType === 'insertCompositionText') return;
     switch (e.inputType) {
-      case 'insertText':
-        if (e.data) send({ t: 'text', s: e.data });
-        break;
-      case 'insertReplacementText':
-      case 'insertFromPaste':
-      case 'insertFromDrop': {
+      case 'insertText': if (e.data) send({ t: 'text', s: e.data }); break;
+      case 'insertReplacementText': case 'insertFromPaste': case 'insertFromDrop': {
         const s = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || e.data;
         if (s) send({ t: 'text', s });
         break;
       }
-      case 'insertLineBreak':
-      case 'insertParagraph':
-        send({ t: 'key', k: 'Enter' });
-        break;
-      case 'deleteContentBackward':
-      case 'deleteWordBackward':
-      case 'deleteSoftLineBackward':
-        send({ t: 'key', k: 'Backspace' });
-        break;
-      case 'deleteContentForward':
-        send({ t: 'key', k: 'Delete' });
-        break;
-      default:
-        return;
+      case 'insertLineBreak': case 'insertParagraph': send({ t: 'key', k: 'Enter' }); break;
+      case 'deleteContentBackward': case 'deleteWordBackward': case 'deleteSoftLineBackward': send({ t: 'key', k: 'Backspace' }); break;
+      case 'deleteContentForward': send({ t: 'key', k: 'Delete' }); break;
+      default: return;
     }
     e.preventDefault();
     resetKbd();
   });
   kbd.addEventListener('compositionstart', () => { composing = true; });
-  kbd.addEventListener('compositionend', (e) => {
-    composing = false;
-    if (e.data) send({ t: 'text', s: e.data });
-    resetKbd();
-  });
+  kbd.addEventListener('compositionend', (e) => { composing = false; if (e.data) send({ t: 'text', s: e.data }); resetKbd(); });
   kbd.addEventListener('input', () => { if (!composing && kbd.value !== FILL) resetKbd(); });
   kbd.addEventListener('keydown', (e) => {
-    const k = e.key;
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab', 'Escape', 'Home', 'End'].includes(k)) {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab', 'Escape', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
-      send({ t: 'key', k });
+      send({ t: 'key', k: e.key });
     }
   });
-  // Hardware keyboard shortcuts when not typing.
   document.addEventListener('keydown', (e) => {
-    if (document.activeElement === kbd || document.activeElement === codeInput) return;
+    if (!state.inPlayer || document.activeElement === kbd) return;
     if (e.key === 'Escape') { send({ t: 'nav', a: 'back' }); e.preventDefault(); }
   });
 
-  // ------------------------------------------------------------------ toolbar & menu
-  function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
-  $('fsBtn').addEventListener('click', () => {
-    const el = document.documentElement;
-    if (isFullscreen()) {
-      (document.exitFullscreen || document.webkitExitFullscreen || (() => {})).call(document);
-    } else if (el.requestFullscreen || el.webkitRequestFullscreen) {
-      const p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
-      if (p && p.catch) p.catch(() => toast('Tip: Share → Add to Home Screen for full screen'));
-    } else {
-      toast('Tip: Share → Add to Home Screen for full screen');
-    }
-  });
-
-  function closeMenu() { menu.hidden = true; $('menuBtn').classList.remove('on'); }
-  $('menuBtn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    menu.hidden = !menu.hidden;
-    $('menuBtn').classList.toggle('on', !menu.hidden);
-    refreshMenu();
-  });
-  document.addEventListener('pointerdown', (e) => {
-    if (!menu.hidden && !menu.contains(e.target) && e.target !== $('menuBtn') && !$('menuBtn').contains(e.target)) closeMenu();
-  });
-
-  document.querySelectorAll('.seg button').forEach((b) => {
-    b.addEventListener('click', () => {
-      const setting = b.parentElement.dataset.setting, value = b.dataset.value;
-      if (setting === 'video') {
-        state.videoPref = value; store.set('video', value);
-        if (state.connected) startVideo(value === 'jpeg' ? 'jpeg' : 'webrtc');
-      } else if (setting === 'touch') {
-        state.touchMode = value; store.set('touch', value);
-      }
-      refreshMenu();
-    });
-  });
-
-  $('statsBtn').addEventListener('click', () => {
-    state.showStats = !state.showStats;
-    statsBox.hidden = !state.showStats;
-    refreshMenu();
-  });
-  $('reconnectBtn').addEventListener('click', () => { closeMenu(); state.retryDelay = 1000; connect(); });
-  pill.addEventListener('click', () => { state.showStats = !state.showStats; statsBox.hidden = !state.showStats; refreshMenu(); });
-
-  ovBtn.addEventListener('click', () => {
-    if (ovBtn.textContent === 'Use compatible mode') {
-      state.videoPref = 'jpeg'; store.set('video', 'jpeg'); refreshMenu();
-      startVideo('jpeg');
-    } else {
-      state.retryDelay = 1000; connect();
-    }
-  });
-
-  codeForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const c = codeInput.value.replace(/\D/g, '');
-    if (c.length < 6) { codeInput.focus(); return; }
-    accessCode = c; store.set('code', c);
-    try { history.replaceState(null, '', location.pathname + '?k=' + c); } catch (_) {}
-    codeInput.blur();
-    connect();
-  });
-
-  // ------------------------------------------------------------------ stats
+  // ================================================================== stats
   let lastFrames = 0, lastBytes = 0, lastJpeg = 0;
   setInterval(async () => {
     if (state.ws && state.ws.readyState === 1) send({ t: 'ping', ts: Date.now() });
-    if (!state.showStats) return;
-    const lines = [];
-    lines.push('mode   ' + (state.mode === 'jpeg' ? 'compatible (JPEG)' : state.mode === 'webrtc' ? 'smooth (WebRTC)' : '–'));
+    if (!state.inPlayer || !S.stats) return;
+    const lines = ['mode   ' + (state.mode === 'jpeg' ? 'compatible' : state.mode === 'webrtc' ? 'smooth (WebRTC)' : '–')];
     if (state.mode === 'webrtc' && state.pc) {
       try {
         const report = await state.pc.getStats();
@@ -554,16 +690,16 @@
       lines.push('fps    ' + (state.jpegFrames - lastJpeg));
       lastJpeg = state.jpegFrames;
     }
-    lines.push('touch  ' + touchMode());
+    if (state.quality) lines.push('target ' + state.quality.res + 'p ' + state.quality.fps + 'fps ' + state.quality.mbps + 'Mbps');
     statsBox.textContent = lines.join('\n');
   }, 1000);
 
-  // When Safari comes back to the foreground, reconnect quickly if needed.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && (!state.ws || state.ws.readyState > 1)) { state.retryDelay = 1000; connect(); }
+    if (document.visibilityState === 'visible' && state.inPlayer && S.autoReconnect && (!state.ws || state.ws.readyState > 1)) {
+      state.retryDelay = 1000; connect();
+    }
   });
 
-  layout();
-  refreshMenu();
-  connect();
+  renderAllSettings();
+  pollInfo();
 })();

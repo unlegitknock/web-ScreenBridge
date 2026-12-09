@@ -30,6 +30,8 @@ class LocalServer(
         /** Returns true if the access code in the query is valid. */
         fun authorize(code: String?): Boolean
         fun onOpen(conn: WebSocketConnection)
+        /** Small public JSON for the start screen (device name, whether a code is needed). */
+        fun infoJson(): String = "{}"
     }
 
     private var serverSocket: ServerSocket? = null
@@ -87,6 +89,10 @@ class LocalServer(
             }
             if (method != "GET" && method != "HEAD") {
                 respond(out, 405, "text/plain", "Method not allowed".toByteArray(), method == "HEAD")
+                return socket.close()
+            }
+            if (path == "/info.json") {
+                respond(out, 200, "application/json; charset=utf-8", handler.infoJson().toByteArray(), method == "HEAD")
                 return socket.close()
             }
             val asset = when (path) {
