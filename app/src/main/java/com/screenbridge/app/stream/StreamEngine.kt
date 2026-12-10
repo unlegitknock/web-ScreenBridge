@@ -66,6 +66,8 @@ class StreamEngine(
     private val context: Context,
     private val projection: MediaProjection,
     private val onFatal: (String) -> Unit,
+    /** The iPad asked to stop streaming (and maybe switch the hotspot off and lock the phone). */
+    private val onRemoteStop: (hotspotOff: Boolean, lock: Boolean) -> Unit = { _, _ -> },
 ) : LocalServer.Handler, ScreenCapturer.Listener {
 
     // Phone-side settings: 0 / "ipad" = the iPad may choose.
@@ -191,7 +193,7 @@ class StreamEngine(
         val msg = try { JSONObject(text) } catch (_: Exception) { return }
         when (val t = msg.optString("t")) {
             "start" -> {
-                if (msg.optString("mode") == "jpeg") startJpeg(s) else startWebRtc(s)
+                if (msg.optString("mode") == "jpeg") startJpeg(s) else startWebRtc(s, msg.optString("buffer", "balanced"))
             }
             "answer" -> onAnswer(s, msg.optString("sdp"))
             "ice" -> {
@@ -203,6 +205,15 @@ class StreamEngine(
             "ack" -> s.awaitingAckSince = 0L
             "refresh" -> capturer?.requestRefresh()
             "quality" -> applyQuality(msg)
+            "shutdown" -> {
+                val canControl = RemoteControlService.instance != null
+                val hotspot = msg.optBoolean("hotspot", true) && canControl
+                val lock = msg.optBoolean("lock", true) && canControl
+                conn.sendText(JSONObject().put("t", "shutdown").put("hotspot", hotspot).put("lock", lock).toString())
+                broadcast("{\"t\":\"bye\",\"reason\":\"Stopped from the iPad.\"}")
+                // Give the replies a moment to reach the iPad before the connection goes away.
+                scheduler.schedule(Runnable { onRemoteStop(hotspot, lock) }, 400, TimeUnit.MILLISECONDS)
+            }
             "audio" -> {
                 s.audio = msg.optBoolean("on") && shareAudio
                 val problem = updateAudio()
@@ -233,8 +244,9 @@ class StreamEngine(
 
     // ---------------------------------------------------------------- WebRTC
 
-    private fun startWebRtc(s: ClientSession) {
+    private fun startWebRtc(s: ClientSession, buffer: String = "balanced") {
         closeRtc(s)
+        applyBuffer(buffer)
         val f = factory ?: return
         val t = track ?: return
         s.mode = ClientSession.Mode.WEBRTC
@@ -371,6 +383,11 @@ class StreamEngine(
             }
             publish()
         }
+    }
+
+    private fun applyBuffer(buffer: String) {
+        val level = if (buffer in setOf("low", "balanced", "smooth")) buffer else "balanced"
+        setBufferLevel(level, sessions.values.none { it.pc != null })
     }
 
     private fun closeRtc(s: ClientSession) {
@@ -599,22 +616,49 @@ class StreamEngine(
         @Volatile var active: StreamEngine? = null
             private set
 
+        /** Current playout-buffer level baked into the field trials. */
+        @Volatile private var currentBuffer = "balanced"
+
+        // 1) Treat interfaces Android does not report as a "Network" (the hotspot, e.g. Samsung's
+        //    swlan0) as usable – otherwise WebRTC ignores them.
+        // 2) Don't bind sockets by interface-name substring ("wlan0" is a substring of "swlan0"),
+        //    which would push hotspot traffic onto the Wi-Fi network.
+        // 3) Tell the viewer how much to buffer (RTP playout-delay extension): a minimum keeps
+        //    playback smooth through Wi-Fi jitter, a maximum stops the delay from growing.
+        private fun fieldTrials(buffer: String): String {
+            val (min, max) = when (buffer) {
+                "low" -> 0 to 120
+                "smooth" -> 150 to 450
+                else -> 60 to 250
+            }
+            return "WebRTC-AndroidNetworkMonitor-IsAdapterAvailable/Disabled/" +
+                "WebRTC-BindUsingInterfaceName/Disabled/" +
+                "WebRTC-ForceSendPlayoutDelay/min_ms:$min,max_ms:$max/"
+        }
+
         private fun ensureWebRtcInitialized(context: Context) {
             synchronized(this) {
                 if (webRtcInitialized) return
                 PeerConnectionFactory.initialize(
                     PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
-                        // 1) Treat interfaces Android does not report as a "Network" (the hotspot,
-                        //    e.g. Samsung's swlan0) as usable – otherwise WebRTC ignores them.
-                        // 2) Don't bind sockets by interface-name substring ("wlan0" is a substring
-                        //    of "swlan0"), which would push hotspot traffic onto the Wi-Fi network.
-                        .setFieldTrials(
-                            "WebRTC-AndroidNetworkMonitor-IsAdapterAvailable/Disabled/" +
-                                "WebRTC-BindUsingInterfaceName/Disabled/",
-                        )
+                        .setFieldTrials(fieldTrials(currentBuffer))
                         .createInitializationOptions(),
                 )
                 webRtcInitialized = true
+            }
+        }
+
+        /**
+         * Field trials are read when a peer connection is built, and replacing them frees the old
+         * string – so this is only done while no peer connection exists (the usual case when an
+         * iPad starts or restarts its video). Otherwise the current level stays in effect.
+         */
+        @Suppress("DEPRECATION") // initializeFieldTrials is the supported way to change trials later.
+        private fun setBufferLevel(buffer: String, noConnections: Boolean) {
+            synchronized(this) {
+                if (buffer == currentBuffer || !noConnections) return
+                PeerConnectionFactory.initializeFieldTrials(fieldTrials(buffer))
+                currentBuffer = buffer
             }
         }
     }

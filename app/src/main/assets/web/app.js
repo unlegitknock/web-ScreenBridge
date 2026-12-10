@@ -6,7 +6,7 @@
   const home = $('home'), player = $('player'), grid = $('playerGrid');
   const stage = $('stage'), video = $('video'), img = $('jpeg'), touch = $('touch');
   const overlay = $('overlay'), ovTitle = $('ovTitle'), ovText = $('ovText'), ovBtn = $('ovBtn'), spinner = $('spinner');
-  const banner = $('banner'), statsBox = $('stats'), toastEl = $('toast'), kbd = $('kbd'), dock = $('dock');
+  const banner = $('banner'), statsBox = $('stats'), toastEl = $('toast'), kbd = $('kbd');
   const codeInput = $('codeInput'), codeTiles = $('codeTiles');
 
   // ================================================================== settings
@@ -24,7 +24,7 @@
       items: [
         { key: 'orient', type: 'seg', label: 'Phone rotation', lock: 'orient', def: 'auto',
           options: [['auto', 'Follow phone'], ['portrait', 'Always portrait'], ['landscape', 'Always landscape']] },
-        { key: 'nav', type: 'toggle', label: 'Show navigation buttons', hint: 'Back, Home and Recents beside the screen', def: true },
+        { key: 'nav', type: 'toggle', label: 'Show navigation buttons', hint: 'Back, Home, Recents and page up/down in the control bar', def: true },
         { key: 'fsOnConnect', type: 'toggle', label: 'Full screen on connect', def: true },
         { key: 'autoReconnect', type: 'toggle', label: 'Auto-reconnect', hint: 'Keeps trying if the connection drops', def: true },
       ],
@@ -35,9 +35,12 @@
       items: [
         { key: 'res', type: 'seg', label: 'Resolution', lock: 'res', def: 1080, options: [[480, '480p'], [720, '720p'], [1080, '1080p']] },
         { key: 'fps', type: 'seg', label: 'Frame rate', lock: 'fps', def: 60, options: [[30, '30 fps'], [60, '60 fps']] },
-        { key: 'mbps', type: 'seg', label: 'Maximum data rate', lock: 'mbps', def: 12, options: [[4, '4 Mbps'], [8, '8 Mbps'], [12, '12 Mbps'], [20, '20 Mbps']] },
+        { key: 'mbps', type: 'seg', label: 'Maximum data rate', lock: 'mbps', def: 8, options: [[4, '4 Mbps'], [8, '8 Mbps'], [12, '12 Mbps'], [20, '20 Mbps']] },
         { key: 'priority', type: 'seg', label: 'When the connection is busy', lock: 'priority', def: 'smooth',
           options: [['smooth', 'Keep it smooth'], ['sharp', 'Keep it sharp']] },
+        { key: 'buffer', type: 'seg', label: 'Smoothness buffer', hint: 'A small delay that absorbs Wi-Fi hiccups so the frame rate stays steady. Sound follows the picture.', def: 'balanced',
+          options: [['low', 'Lowest delay'], ['balanced', 'Balanced'], ['smooth', 'Smoothest']] },
+        { key: 'catchUp', type: 'toggle', label: 'Catch up after long stalls', hint: 'Skips ahead if the picture ever falls far behind', def: true },
         { key: 'video', type: 'seg', label: 'Video mode', hint: 'Compatible works everywhere but is less smooth', def: 'auto',
           options: [['auto', 'Automatic'], ['webrtc', 'Smooth'], ['jpeg', 'Compatible']] },
       ],
@@ -166,7 +169,7 @@
     renderAllSettings();
     if (['res', 'fps', 'mbps', 'priority'].includes(key)) sendQuality();
     if (key === 'orient') sendOrient(value);
-    if (key === 'video' && state.connected) startVideo(value === 'jpeg' ? 'jpeg' : 'webrtc');
+    if ((key === 'video' || key === 'buffer') && state.connected) startVideo(S.video === 'jpeg' ? 'jpeg' : 'webrtc', key === 'buffer');
     if (key === 'nav') layout();
     if (key === 'stats') statsBox.hidden = !value;
     if (key === 'audio') { if (value) audioUnlock(); send({ t: 'audio', on: !!value }); updateAudioButton(); }
@@ -262,7 +265,6 @@
     player.hidden = false;
     statsBox.hidden = !S.stats;
     layout();
-    openDock(true);
     connect();
   }
 
@@ -310,29 +312,30 @@
     }
   }
 
+  // The control bar sits beside the picture – on the side or at the bottom, whichever leaves
+  // the phone picture biggest – so it never covers the screen or catches touches.
   function layout() {
-    const portraitPhone = (state.screenH || 16) >= (state.screenW || 9);
-    const landscapeView = window.innerWidth > window.innerHeight;
-    grid.classList.toggle('no-nav', !S.nav);
-    grid.classList.toggle('nav-side', S.nav && landscapeView && portraitPhone);
-    grid.classList.toggle('nav-bottom', S.nav && !(landscapeView && portraitPhone));
+    const vw = state.screenW || 9, vh = state.screenH || 19.5;
+    const W = window.innerWidth, H = window.innerHeight, T = 62;
+    const side = Math.min((W - T) / vw, H / vh);
+    const bottom = Math.min(W / vw, (H - T) / vh);
+    const useSide = side >= bottom;
+    grid.classList.toggle('nav-side', useSide);
+    grid.classList.toggle('nav-bottom', !useSide);
+    grid.classList.toggle('hide-nav', !S.nav);
   }
   window.addEventListener('resize', layout);
 
-  // Dock: open on connect, tuck away after a few seconds of no use.
-  let dockTimer = null;
-  function openDock(autoHide) {
-    dock.classList.add('open');
-    clearTimeout(dockTimer);
-    if (autoHide) dockTimer = setTimeout(() => dock.classList.remove('open'), 4000);
-  }
-  $('dockHandle').addEventListener('click', () => openDock(true));
-  $('dkCollapse').addEventListener('click', () => { clearTimeout(dockTimer); dock.classList.remove('open'); });
-  $('dockBar').addEventListener('pointerdown', () => openDock(true));
-
   // ================================================================== audio
   // 20 ms chunks of 48 kHz stereo PCM, scheduled back-to-back with a ~60 ms cushion.
-  const audio = { ctx: null, next: 0, chunks: 0 };
+  const audio = { ctx: null, next: 0, chunks: 0, dropped: 0 };
+  // How far behind live the picture is shown, so sound can be played exactly that late (1:1).
+  // Video delay = Safari's measured buffer + ~25 ms to decode and draw the frame.
+  function audioTarget() {
+    if (state.mode !== 'webrtc') return 0.06;
+    const v = (lat.smooth || (BUFFER_MAX[S.buffer] || 250) / 2) + 25;
+    return Math.min(0.6, Math.max(0.04, v / 1000));
+  }
   function audioUnlock() {
     try {
       if (!audio.ctx) {
@@ -357,20 +360,31 @@
     src.buffer = ab;
     src.connect(audio.ctx.destination);
     const now = audio.ctx.currentTime;
-    // Too far behind (gap/silence) or drifting too far ahead: restart with a small cushion.
-    if (audio.next < now + 0.01 || audio.next > now + 0.25) audio.next = now + 0.06;
+    const target = audioTarget();
+    const queued = audio.next - now;
+    if (queued < 0.005) {
+      // Nothing queued (start, or after silence): start exactly one picture-delay from now.
+      audio.next = now + target;
+    } else if (queued > target + 0.04) {
+      // Sound has drifted >40 ms behind the picture: skip this 20 ms chunk to catch up.
+      audio.dropped++;
+      return;
+    } else if (queued < target - 0.04) {
+      // Sound is >40 ms ahead of the picture: wait a little before this chunk.
+      audio.next = now + target;
+    }
     src.start(audio.next);
     audio.next += ab.duration;
     audio.chunks++;
   }
   function updateAudioButton() {
-    const b = $('dkAudio');
+    const b = $('rkAudio');
     const on = S.audio && state.audioStatus === 'ok';
     b.classList.toggle('muted', !on);
     b.setAttribute('aria-pressed', String(on));
     b.title = on ? 'Mute phone audio' : 'Play phone audio';
   }
-  $('dkAudio').addEventListener('click', () => {
+  $('rkAudio').addEventListener('click', () => {
     if (state.audioStatus === 'off') { toast('Audio sharing is turned off in the phone app'); return; }
     if (state.audioStatus === 'permission') { toast('Allow audio capture for ScreenBridge on the phone'); return; }
     setSetting('audio', !S.audio);
@@ -490,12 +504,23 @@
       case 'screen': state.screenW = msg.w; state.screenH = msg.h; layout(); break;
       case 'input': state.inputAvailable = !!msg.available; updateBanner(); break;
       case 'bye': state.bye = true; break;
+      case 'shutdown': {
+        // The phone says what it will actually do (hotspot/lock need Remote Control on).
+        const wanted = state.stopping || {};
+        let m = 'Streaming stopped.';
+        if (msg.hotspot && msg.lock) m = 'Streaming stopped. The phone is turning off its hotspot and locking – this iPad will disconnect.';
+        else if (msg.lock) m = 'Streaming stopped and the phone is locking.';
+        if ((wanted.hotspot && !msg.hotspot) || (wanted.lock && !msg.lock)) m += ' Turn on Remote Control in the phone app to also switch off the hotspot and lock it from here.';
+        state.stopping = null;
+        showHome(m);
+        break;
+      }
     }
   }
 
   // ================================================================== video: WebRTC
-  function startVideo(mode) {
-    teardownMedia();
+  function startVideo(mode, quiet) {
+    teardownMedia(quiet);
     state.gotFrame = false;
     if (mode === 'jpeg') {
       state.mode = 'jpeg';
@@ -507,8 +532,8 @@
     state.mode = 'webrtc';
     player.classList.remove('jpeg');
     if (typeof RTCPeerConnection === 'undefined') { fallbackToJpeg('This browser has no WebRTC'); return; }
-    send({ t: 'start', mode: 'webrtc' });
-    showOverlay('Starting video…', '', { spin: true });
+    send({ t: 'start', mode: 'webrtc', buffer: S.buffer });
+    if (!quiet) showOverlay('Starting video…', '', { spin: true });
     clearTimeout(state.rtcTimer);
     state.rtcTimer = setTimeout(() => {
       if (state.mode === 'webrtc' && !state.gotFrame) {
@@ -556,7 +581,6 @@
     state.gotFrame = true;
     clearTimeout(state.rtcTimer);
     hideOverlay();
-    openDock(true);   // show the controls once there is a picture to look at
   }
 
   function fallbackToJpeg(reason) {
@@ -585,10 +609,11 @@
     img.src = url;
   }
 
-  function teardownMedia() {
+  function teardownMedia(keepPicture) {
     clearTimeout(state.rtcTimer);
     if (state.pc) { try { state.pc.close(); } catch (_) {} state.pc = null; }
-    if (video.srcObject) { try { video.srcObject = null; } catch (_) {} }
+    // keepPicture: leave the last frame on screen while a catch-up reconnects (no black flash).
+    if (video.srcObject && !keepPicture) { try { video.srcObject = null; } catch (_) {} }
     state.mode = 'none';
   }
 
@@ -681,21 +706,36 @@
   // ================================================================== buttons
   document.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => send({ t: 'nav', a: b.dataset.nav })));
 
-  $('dkRotate').addEventListener('click', () => {
+  $('rkRotate').addEventListener('click', () => {
     if (limits && limits.orient !== 'ipad') { toast(limits.orient === 'none' ? 'Rotation is off in the phone app' : 'Rotation is set in the phone app'); return; }
     const landscapeNow = state.screenW > state.screenH;
     sendOrient(landscapeNow ? 'portrait' : 'landscape');
   });
-  $('dkFullscreen').addEventListener('click', () => {
+  $('rkFullscreen').addEventListener('click', () => {
     if (isFullscreen()) exitFullscreen();
     else if (!enterFullscreen()) toast('Tip: Share › Add to Home Screen opens ScreenBridge full screen');
   });
-  $('dkExit').addEventListener('click', () => showHome(''));
+  $('rkExit').addEventListener('click', () => showHome(''));
+
+  // Stop / hotspot off / lock
+  const stopBackdrop = $('stopBackdrop');
+  $('rkPower').addEventListener('click', () => { stopBackdrop.hidden = false; });
+  $('stopCancel').addEventListener('click', () => { stopBackdrop.hidden = true; });
+  stopBackdrop.addEventListener('click', (e) => { if (e.target === stopBackdrop) stopBackdrop.hidden = true; });
+  function requestStop(hotspot, lock) {
+    stopBackdrop.hidden = true;
+    state.stopping = { hotspot, lock };
+    send({ t: 'shutdown', hotspot, lock });
+    showOverlay('Stopping…', '', { spin: true });
+  }
+  $('stopAll').addEventListener('click', () => requestStop(true, true));
+  $('stopLock').addEventListener('click', () => requestStop(false, true));
+  $('stopOnly').addEventListener('click', () => requestStop(false, false));
   $('ovHome').addEventListener('click', () => showHome(''));
   ovBtn.addEventListener('click', () => { state.retryDelay = 1000; connect(); });
 
   // Settings sheet
-  $('dkSettings').addEventListener('click', () => {
+  $('rkSettings').addEventListener('click', () => {
     renderSettings($('sheetSettings'));
     $('sheetBackdrop').hidden = false;
   });
@@ -708,13 +748,13 @@
   function resetKbd() { kbd.value = FILL; try { kbd.setSelectionRange(FILL.length, FILL.length); } catch (_) {} }
   resetKbd();
   let composing = false;
-  $('dkKeyboard').addEventListener('click', () => {
+  $('rkKeyboard').addEventListener('click', () => {
     if (document.activeElement === kbd) { kbd.blur(); return; }
     resetKbd();
     kbd.focus();
   });
-  kbd.addEventListener('focus', () => $('dkKeyboard').classList.add('on'));
-  kbd.addEventListener('blur', () => $('dkKeyboard').classList.remove('on'));
+  kbd.addEventListener('focus', () => $('rkKeyboard').classList.add('on'));
+  kbd.addEventListener('blur', () => $('rkKeyboard').classList.remove('on'));
   kbd.addEventListener('beforeinput', (e) => {
     if (composing || e.inputType === 'insertCompositionText') return;
     switch (e.inputType) {
@@ -736,7 +776,7 @@
   kbd.addEventListener('compositionend', (e) => { composing = false; if (e.data) send({ t: 'text', s: e.data }); resetKbd(); });
   kbd.addEventListener('input', () => { if (!composing && kbd.value !== FILL) resetKbd(); });
   kbd.addEventListener('keydown', (e) => {
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab', 'Escape', 'Home', 'End'].includes(e.key)) {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab', 'Escape', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
       e.preventDefault();
       send({ t: 'key', k: e.key });
     }
@@ -744,39 +784,74 @@
   document.addEventListener('keydown', (e) => {
     if (!state.inPlayer || document.activeElement === kbd) return;
     if (e.key === 'Escape') { send({ t: 'nav', a: 'back' }); e.preventDefault(); }
+    if (e.key === 'PageDown' || e.key === 'PageUp') { send({ t: 'nav', a: e.key === 'PageDown' ? 'pagedown' : 'pageup' }); e.preventDefault(); }
   });
 
-  // ================================================================== stats
-  let lastFrames = 0, lastBytes = 0, lastJpeg = 0;
+  // ================================================================== latency watch & stats
+  // Safari grows its video buffer after a Wi-Fi hiccup and is slow to shrink it again, which
+  // feels like "lag that never goes away". We measure how long frames wait in that buffer and,
+  // if it stays high, restart the video connection, which starts again from live.
+  const BUFFER_MAX = { low: 120, balanced: 250, smooth: 450 };
+  const lat = { delay: 0, d0: 0, n0: 0, high: 0, lastReset: 0, frames0: 0, bytes0: 0, fps: 0, mbps: 0, rtt: 0, w: 0, h: 0 };
+  let lastJpeg = 0;
+
   setInterval(async () => {
     if (state.ws && state.ws.readyState === 1) send({ t: 'ping', ts: Date.now() });
-    if (!state.inPlayer || !S.stats) return;
-    const lines = ['mode   ' + (state.mode === 'jpeg' ? 'compatible' : state.mode === 'webrtc' ? 'smooth (WebRTC)' : '–')];
-    if (state.mode === 'webrtc' && state.pc) {
+    if (!state.inPlayer) return;
+    if (state.mode === 'webrtc' && state.pc && state.gotFrame) {
       try {
         const report = await state.pc.getStats();
         report.forEach((s) => {
           if (s.type === 'inbound-rtp' && (s.kind === 'video' || s.mediaType === 'video')) {
             const frames = s.framesDecoded || 0, bytes = s.bytesReceived || 0;
-            lines.push('video  ' + (s.frameWidth || video.videoWidth) + '×' + (s.frameHeight || video.videoHeight));
-            lines.push('fps    ' + (frames - lastFrames));
-            lines.push('rate   ' + ((bytes - lastBytes) * 8 / 1e6).toFixed(1) + ' Mbps');
-            lastFrames = frames; lastBytes = bytes;
+            lat.fps = Math.max(0, frames - lat.frames0); lat.mbps = Math.max(0, (bytes - lat.bytes0) * 8 / 1e6);
+            lat.frames0 = frames; lat.bytes0 = bytes;
+            lat.w = s.frameWidth || video.videoWidth; lat.h = s.frameHeight || video.videoHeight;
+            if (s.jitterBufferDelay !== undefined && s.jitterBufferEmittedCount) {
+              const dn = s.jitterBufferEmittedCount - lat.n0;
+              if (dn > 0 && lat.n0 > 0) {
+                lat.delay = Math.round((s.jitterBufferDelay - lat.d0) / dn * 1000);
+                // Smoothed copy for audio, so sound doesn't jump around with every measurement.
+                lat.smooth = lat.smooth ? lat.smooth * 0.7 + lat.delay * 0.3 : lat.delay;
+              }
+              lat.d0 = s.jitterBufferDelay; lat.n0 = s.jitterBufferEmittedCount;
+            }
           }
-          if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime !== undefined) {
-            lines.push('rtt    ' + Math.round(s.currentRoundTripTime * 1000) + ' ms');
-          }
+          if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime !== undefined) lat.rtt = Math.round(s.currentRoundTripTime * 1000);
         });
       } catch (_) {}
+      // The phone caps the buffer (see BUFFER_MAX); only a delay well past that cap is a stall.
+      lat.high = lat.delay > (BUFFER_MAX[S.buffer] || 250) + 250 ? lat.high + 1 : 0;
+      const now = Date.now();
+      if (S.catchUp && lat.high >= 3 && now - lat.lastReset > 20000) {
+        lat.lastReset = now; lat.high = 0; lat.d0 = 0; lat.n0 = 0; lat.delay = 0; lat.smooth = 0;
+        toast('Catching up');
+        startVideo('webrtc', true);
+      }
+    }
+    if (!S.stats) return;
+    const lines = ['mode   ' + (state.mode === 'jpeg' ? 'compatible (slower)' : state.mode === 'webrtc' ? 'smooth (WebRTC)' : '–')];
+    if (state.mode === 'webrtc') {
+      lines.push('video  ' + lat.w + '×' + lat.h);
+      lines.push('fps    ' + lat.fps);
+      lines.push('rate   ' + lat.mbps.toFixed(1) + ' Mbps');
+      lines.push('buffer ' + lat.delay + ' ms');
+      lines.push('wifi   ' + lat.rtt + ' ms round trip');
     } else if (state.mode === 'jpeg') {
       lines.push('video  ' + img.naturalWidth + '×' + img.naturalHeight);
       lines.push('fps    ' + (state.jpegFrames - lastJpeg));
       lastJpeg = state.jpegFrames;
     }
-    if (S.audio) lines.push('audio  ' + (audio.ctx ? audio.ctx.state : 'off') + ', ' + audio.chunks + ' chunks');
+    if (S.audio) lines.push('audio  ' + (audio.ctx ? audio.ctx.state : 'off') + ', ' + Math.round(audioTarget() * 1000) + ' ms behind (matches video), ' + audio.chunks + ' chunks');
     if (state.quality) lines.push('target ' + state.quality.res + 'p ' + state.quality.fps + 'fps ' + state.quality.mbps + 'Mbps');
     statsBox.textContent = lines.join('\n');
   }, 1000);
+
+  // Tiny keep-alive every 100 ms while watching: stops the iPad's and phone's Wi-Fi radios from
+  // dozing between frames, which otherwise adds 50–200 ms to the first frame/touch after a pause.
+  setInterval(() => {
+    if (state.inPlayer && state.ws && state.ws.readyState === 1 && document.visibilityState === 'visible') state.ws.send('{"t":"k"}');
+  }, 100);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.inPlayer && S.autoReconnect && (!state.ws || state.ws.readyState > 1)) {

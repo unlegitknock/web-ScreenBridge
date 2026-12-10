@@ -52,8 +52,10 @@ fun MainScreen(
     val hotspotOk = env.hotspotDetected || hotspotConfirmed
     val running = stream.status == ServerStatus.RUNNING
 
+    AutoUpdateCheck()
     IosPage(title = "ScreenBridge", trailing = { BarButton("Settings", onOpenSettings) }) {
         stream.error?.let { ErrorCard(it) }
+        UpdateCard()
 
         // ---- hero: status + primary action
         IosSection {
@@ -116,6 +118,20 @@ fun MainScreen(
                     chevron = true,
                     showDivider = false,
                     onClick = onOpenRemote,
+                )
+            }
+            IosSection(
+                header = "For the smoothest picture",
+                footer = "On the S23+: Settings › Connections › Mobile Hotspot and Tethering › Mobile Hotspot › Configure › Band › 5 GHz " +
+                    "(or 6 GHz if the iPad supports it). 2.4 GHz is shared with Bluetooth and nearby Wi‑Fi and causes most lag spikes.",
+            ) {
+                IosRow(
+                    "Use the 5 GHz hotspot band",
+                    icon = Glyph.hotspot,
+                    iconColor = c.blue,
+                    chevron = true,
+                    showDivider = false,
+                    onClick = { SystemActions.openHotspotSettings(ctx) },
                 )
             }
             IosSection(header = "How to connect") {

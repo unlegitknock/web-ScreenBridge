@@ -242,6 +242,11 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPicker: (String) -> Unit, onOpenRem
             )
         }
 
+        IosSection(
+            header = "Software Update",
+            footer = "Checks the GitHub repository this app was built from. Android asks you to confirm each install.",
+        ) { UpdateRows() }
+
         IosSection(header = "Diagnostics") {
             IosRow("Server", value = stream.status.name.lowercase().replaceFirstChar { it.uppercase() })
             IosRow("Hotspot Detected", value = if (env.hotspotDetected) "Yes" else "No")

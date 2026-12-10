@@ -77,9 +77,16 @@ class StreamingService : Service() {
         }
 
         // 3) Start server + capture + WebRTC.
-        val e = StreamEngine(applicationContext, projection) { message ->
-            main.post { shutdown(message) }
-        }
+        val e = StreamEngine(
+            applicationContext, projection,
+            onFatal = { message -> main.post { shutdown(message) } },
+            onRemoteStop = { hotspotOff, lock ->
+                main.post {
+                    shutdown("Stopped from the iPad.")
+                    if (hotspotOff || lock) RemoteControlService.instance?.powerDown(hotspotOff, lock)
+                }
+            },
+        )
         try {
             e.start()
         } catch (ex: StartException) {

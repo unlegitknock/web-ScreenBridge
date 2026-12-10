@@ -67,6 +67,28 @@ Every quality setting in the phone app (resolution, frame rate, maximum data rat
 
 Frame rate: the stream runs at up to 60 fps. Android only produces a new frame when something on screen changes, so a still screen shows a low number. Compatible (JPEG) mode is capped at 30 fps.
 
+## If it lags
+- **Use the 5 GHz hotspot band** (Mobile Hotspot › Configure › Band). 2.4 GHz is shared with Bluetooth and neighbours' Wi‑Fi and causes most spikes.
+- **Smoothness buffer** (iPad › Video): the phone tells Safari to keep a small buffer (Lowest delay 0–120 ms, Balanced 60–250 ms, Smoothest 150–450 ms) using WebRTC's playout-delay signal. The buffer absorbs Wi‑Fi jitter so the frame rate stays steady, and the upper limit stops the delay from growing.
+- **Sound stays in sync:** audio is scheduled exactly as far behind live as the picture (measured from Safari's video buffer, plus decode time), and corrects itself if it drifts more than 40 ms.
+- **Catch up after long stalls** (on by default) restarts the video only if the picture falls well past the buffer limit for 3 seconds.
+- While watching, the iPad sends a tiny keep-alive every 100 ms so neither Wi‑Fi radio dozes off between frames.
+- Turn on **Show stream stats**: `buffer` is Safari's video delay and `wifi` is the round trip. If the mode says *compatible*, WebRTC didn't connect and that mode is always slower.
+- 1080p at 8 Mbps is a good balance; 720p at 60 fps is the most robust.
+
+## In-app updates from GitHub
+Every build on the default branch is published as a GitHub release (`build-<number>`). The app checks it when you open it (at most every 6 hours), or from Settings › Software Update, then downloads the APK and hands it to Android's installer. You confirm each install.
+
+One-time setup:
+1. Add two repository secrets (Settings › Secrets and variables › Actions): `SIGNING_KEYSTORE` and `SIGNING_PASSWORD`. Android only installs an update signed with the same key as the installed app.
+2. Let the next build finish, then uninstall the old ScreenBridge once (it was signed with a temporary key) and install the new APK.
+3. The first time you update, Android asks you to allow ScreenBridge to install apps.
+
+The repository has to stay public so the phone can download releases without a login.
+
+## Stop from the iPad
+The power button in the control bar stops streaming. It can also turn the hotspot off and lock the phone. Android has no public way for apps to switch the hotspot off, so the Remote Control service opens the hotspot screen and taps its switch, the way you would (it works in English and German). It needs Remote Control turned on.
+
 ## Notes for developers
 - `stream/StreamEngine.kt` sets two WebRTC field trials. Without them, libwebrtc on Android **ignores the hotspot interface**, because it isn't an Android `Network`. It can also bind hotspot sockets to Wi-Fi, because "wlan0" is a substring of "swlan0".
 - ICE uses host candidates only (no STUN/TURN). Candidates are filtered to the LAN interface the iPad connected on. Mobile-data and VPN adapters are ignored.

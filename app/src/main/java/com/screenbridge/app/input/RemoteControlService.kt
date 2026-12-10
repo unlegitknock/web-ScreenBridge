@@ -304,6 +304,8 @@ class RemoteControlService : AccessibilityService() {
             "ArrowRight" -> KeyEvent.KEYCODE_DPAD_RIGHT
             "ArrowUp" -> KeyEvent.KEYCODE_DPAD_UP
             "ArrowDown" -> KeyEvent.KEYCODE_DPAD_DOWN
+            "PageDown" -> { pageSwipe(true); return }
+            "PageUp" -> { pageSwipe(false); return }
             "Home" -> KeyEvent.KEYCODE_MOVE_HOME
             "End" -> KeyEvent.KEYCODE_MOVE_END
             else -> return
@@ -379,6 +381,7 @@ class RemoteControlService : AccessibilityService() {
             "quick" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
             "power" -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
             "screenshot" -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+            "pagedown", "pageup" -> pageSwipe(action == "pagedown")
             "volup", "voldown" -> {
                 val am = getSystemService(AudioManager::class.java)
                 am.adjustStreamVolume(
@@ -388,6 +391,108 @@ class RemoteControlService : AccessibilityService() {
                 )
             }
         }
+    }
+
+    /**
+     * One full-page swipe, like PgDn/PgUp: a quick flick through the middle of the screen.
+     * In TikTok, Reels and Shorts that moves exactly one video.
+     */
+    private fun pageSwipe(down: Boolean) {
+        val (w, h) = screenSize()
+        val x = w * 0.5f
+        val from = if (down) h * 0.78f else h * 0.22f
+        val to = if (down) h * 0.22f else h * 0.78f
+        resetLive()
+        try {
+            val path = Path().apply { moveTo(x, from); lineTo(x, to) }
+            dispatchGesture(
+                GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 140)).build(),
+                null, null,
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    // ------------------------------------------------------------------ stop, hotspot off, lock
+
+    /**
+     * Called after streaming has stopped at the iPad's request. Android has no public API for
+     * apps to switch the hotspot off, so this opens the hotspot screen and taps its switch, the
+     * same way you would. Then it goes Home and locks the phone.
+     */
+    fun powerDown(turnOffHotspot: Boolean, lock: Boolean) {
+        main.post {
+            setKeepAwake(false)
+            if (turnOffHotspot) {
+                switchHotspotOff { finish(lock) }
+            } else {
+                finish(lock)
+            }
+        }
+    }
+
+    private fun finish(lock: Boolean) {
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        if (lock) main.postDelayed({ performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) }, 400)
+    }
+
+    private fun switchHotspotOff(done: () -> Unit) {
+        val opened = listOf(
+            Intent("android.settings.TETHER_SETTINGS"),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+        ).any { i ->
+            try {
+                startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+        if (!opened) { done(); return }
+        var tries = 0
+        val attempt = object : Runnable {
+            override fun run() {
+                val result = rootInActiveWindow?.let { toggleHotspotIn(it) } ?: HOTSPOT_NOT_FOUND
+                when {
+                    result == HOTSPOT_SWITCHED_OFF -> main.postDelayed({ done() }, 900)
+                    result == HOTSPOT_ALREADY_OFF -> done()
+                    ++tries < 16 -> main.postDelayed(this, 250)  // screen still loading
+                    else -> done()
+                }
+            }
+        }
+        main.postDelayed(attempt, 600)
+    }
+
+    /** Finds the on/off switch in the row labelled "…Hotspot…" (works in English and German). */
+    private fun toggleHotspotIn(root: AccessibilityNodeInfo): Int {
+        val labels = root.findAccessibilityNodeInfosByText("hotspot")
+        for (label in labels) {
+            var row: AccessibilityNodeInfo? = label
+            for (level in 0..2) {
+                val r = row ?: break
+                val sw = findCheckable(r, 0)
+                if (sw != null) {
+                    if (!sw.isChecked) return HOTSPOT_ALREADY_OFF
+                    var target: AccessibilityNodeInfo? = sw
+                    while (target != null && !target.isClickable) target = target.parent
+                    (target ?: sw).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    return HOTSPOT_SWITCHED_OFF
+                }
+                row = r.parent
+            }
+        }
+        return HOTSPOT_NOT_FOUND
+    }
+
+    private fun findCheckable(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+        if (node.isCheckable) return node
+        if (depth > 4) return null
+        for (i in 0 until node.childCount) {
+            val c = node.getChild(i) ?: continue
+            findCheckable(c, depth + 1)?.let { return it }
+        }
+        return null
     }
 
     // ------------------------------------------------------------------ keep screen awake
@@ -431,6 +536,10 @@ class RemoteControlService : AccessibilityService() {
     }
 
     companion object {
+        private const val HOTSPOT_NOT_FOUND = 0
+        private const val HOTSPOT_SWITCHED_OFF = 1
+        private const val HOTSPOT_ALREADY_OFF = 2
+
         @Volatile var instance: RemoteControlService? = null
             private set
 

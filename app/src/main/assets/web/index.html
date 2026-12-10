@@ -79,38 +79,50 @@
       </div>
     </main>
 
-    <nav id="navbar" aria-label="Android buttons">
-      <button class="nav-btn" data-nav="back" type="button" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 4.5 7.5 12l7.5 7.5"/></svg></button>
-      <button class="nav-btn" data-nav="home" type="button" aria-label="Home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg></button>
-      <button class="nav-btn" data-nav="recents" type="button" aria-label="Recent apps"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg></button>
+    <nav id="rail" aria-label="Controls">
+     <div class="rg" id="railNav">
+      <button class="rb" data-nav="back" type="button" title="Back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 4.5 7.5 12l7.5 7.5"/></svg></button>
+      <button class="rb" data-nav="home" type="button" title="Home" aria-label="Home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg></button>
+      <button class="rb" data-nav="recents" type="button" title="Recent apps" aria-label="Recent apps"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg></button>
+      <button class="rb" data-nav="pageup" type="button" title="Previous page (swipe down)" aria-label="Previous page (swipe down)"><svg viewBox="0 0 24 24"><path d="M6.5 12.5 12 7l5.5 5.5M6.5 18 12 12.5l5.5 5.5"/></svg></button>
+      <button class="rb" data-nav="pagedown" type="button" title="Next page (swipe up)" aria-label="Next page (swipe up)"><svg viewBox="0 0 24 24"><path d="M6.5 6 12 11.5 17.5 6M6.5 11.5 12 17l5.5-5.5"/></svg></button>
+     </div>
+     <div class="rg">
+      <button class="rb" id="rkKeyboard" type="button" title="Keyboard" aria-label="Keyboard"><svg viewBox="0 0 24 24"><path d="M4 6.5h16a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V8A1.5 1.5 0 0 1 4 6.5zM6.5 10.5h.01M10 10.5h.01M14 10.5h.01M17.5 10.5h.01M7.5 14h9"/></svg></button>
+      <button class="rb" id="rkRotate" type="button" title="Rotate phone" aria-label="Rotate phone"><svg viewBox="0 0 24 24"><path d="M9 3.5h4a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM18.6 8a6.5 6.5 0 0 1 0 8M16.6 15.6l2 .5.6-2"/></svg></button>
+      <button class="rb" id="rkAudio" type="button" title="Phone audio" aria-label="Phone audio"><svg viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="slash" d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg></button>
+      <button class="rb" data-nav="voldown" type="button" title="Volume down" aria-label="Volume down"><svg viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4zM15.5 12h4"/></svg></button>
+      <button class="rb" data-nav="volup" type="button" title="Volume up" aria-label="Volume up"><svg viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4zM15.5 12h4M17.5 10v4"/></svg></button>
+      <button class="rb" data-nav="notifications" type="button" title="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6.5 16v-5a5.5 5.5 0 0 1 11 0v5l1.5 2H5zM10 20.5a2 2 0 0 0 4 0"/></svg></button>
+      <button class="rb" id="rkFullscreen" type="button" title="Full screen" aria-label="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+     </div>
+     <div class="rg">
+      <button class="rb" id="rkSettings" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg></button>
+      <button class="rb danger" id="rkPower" type="button" title="Stop and lock phone" aria-label="Stop and lock phone"><svg viewBox="0 0 24 24"><path d="M12 3.5v8M7.2 6.3a7.5 7.5 0 1 0 9.6 0"/></svg></button>
+      <button class="rb" id="rkExit" type="button" title="Main menu" aria-label="Main menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+     </div>
     </nav>
-  </div>
-
-  <!-- Quick controls -->
-  <div id="dock" class="open">
-    <div id="dockBar" role="toolbar" aria-label="Quick controls">
-      <button class="dk nav-only" data-nav="back" type="button" title="Back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 4.5 7.5 12l7.5 7.5"/></svg></button>
-      <button class="dk nav-only" data-nav="home" type="button" title="Home" aria-label="Home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg></button>
-      <button class="dk nav-only" data-nav="recents" type="button" title="Recent apps" aria-label="Recent apps"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg></button>
-      <span class="dk-sep nav-only"></span>
-      <button class="dk" id="dkKeyboard" type="button" title="Keyboard" aria-label="Keyboard"><svg viewBox="0 0 24 24"><path d="M4 6.5h16a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V8A1.5 1.5 0 0 1 4 6.5zM6.5 10.5h.01M10 10.5h.01M14 10.5h.01M17.5 10.5h.01M7.5 14h9"/></svg></button>
-      <button class="dk" id="dkRotate" type="button" title="Rotate phone" aria-label="Rotate phone"><svg viewBox="0 0 24 24"><path d="M9 3.5h4a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM18.6 8a6.5 6.5 0 0 1 0 8M16.6 15.6l2 .5.6-2"/></svg></button>
-      <button class="dk" id="dkAudio" type="button" title="Phone audio" aria-label="Phone audio" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="slash" d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg></button>
-      <button class="dk" data-nav="voldown" type="button" title="Volume down" aria-label="Volume down"><svg viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4zM15.5 12h4"/></svg></button>
-      <button class="dk" data-nav="volup" type="button" title="Volume up" aria-label="Volume up"><svg viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4zM15.5 12h4M17.5 10v4"/></svg></button>
-      <button class="dk" data-nav="notifications" type="button" title="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6.5 16v-5a5.5 5.5 0 0 1 11 0v5l1.5 2H5zM10 20.5a2 2 0 0 0 4 0"/></svg></button>
-      <button class="dk" id="dkFullscreen" type="button" title="Full screen" aria-label="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-      <span class="dk-sep"></span>
-      <button class="dk" id="dkSettings" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg></button>
-      <button class="dk" id="dkExit" type="button" title="Main menu" aria-label="Main menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-      <button class="dk" id="dkCollapse" type="button" title="Hide controls" aria-label="Hide controls"><svg viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg></button>
-    </div>
-    <button id="dockHandle" type="button" aria-label="Show controls"><svg viewBox="0 0 24 24"><path d="M6 14.5l6-6 6 6"/></svg></button>
   </div>
 
   <div id="toast" hidden></div>
   <textarea id="kbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on phone"></textarea>
 </section>
+
+<!-- ============================================================ Stop sheet -->
+<div id="stopBackdrop" hidden>
+  <div id="stopSheet" role="dialog" aria-modal="true" aria-labelledby="stopTitle">
+    <div class="as-group">
+      <div class="as-head">
+        <h3 id="stopTitle">Done with the phone?</h3>
+        <p>Stops streaming. The full option also turns off the hotspot and locks the phone, which disconnects this iPad.</p>
+      </div>
+      <button type="button" class="as-btn destructive" id="stopAll">Stop, Turn Off Hotspot and Lock</button>
+      <button type="button" class="as-btn" id="stopLock">Stop and Lock Phone</button>
+      <button type="button" class="as-btn" id="stopOnly">Stop Streaming Only</button>
+    </div>
+    <button type="button" class="as-btn as-cancel" id="stopCancel">Cancel</button>
+  </div>
+</div>
 
 <!-- ============================================================ Settings sheet (in player) -->
 <div id="sheetBackdrop" hidden>

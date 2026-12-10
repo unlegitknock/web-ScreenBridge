@@ -12,11 +12,29 @@ android {
         applicationId = "com.screenbridge.app"
         minSdk = 29          // Android 10: needed for reliable hardware-encoder detection
         targetSdk = 36       // Android 16
-        versionCode = 1
-        versionName = "1.0.0"
+        // CI passes the GitHub run number, so every build has a higher version for in-app updates.
+        val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
+        versionCode = buildNumber
+        versionName = "1.0.$buildNumber"
+        // Repository to check for updates ("owner/name"); empty for local builds = updates off.
+        buildConfigField("String", "UPDATE_REPO", "\"${System.getenv("UPDATE_REPO") ?: ""}\"")
         ndk {
             // The S23+ is arm64. Keeping only arm64 keeps the APK small (WebRTC is a native library).
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    // A fixed release key (from GitHub secrets) – Android only installs updates signed with the
+    // same key as the installed app. Without it, the build falls back to the debug key.
+    val releaseKeystore = System.getenv("SIGNING_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = System.getenv("SIGNING_PASSWORD")
+                keyAlias = "screenbridge"
+                keyPassword = System.getenv("SIGNING_PASSWORD")
+            }
         }
     }
 
@@ -25,9 +43,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key so the release APK installs directly by sideloading.
-            // Replace with your own signing config if you ever distribute it.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseKeystore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
 
